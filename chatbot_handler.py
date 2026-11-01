@@ -469,11 +469,6 @@ def get_candidate_worked_companies(personals: dict) -> list:
     current = str(personals.get("current_company", "")).strip()
     if current and current not in companies:
         companies.append(current)
-    # Default candidate worked companies if not explicitly defined
-    default_companies = ["Lemon Tree Hotels Limited", "Lemon Tree Hotels", "Zalon", "Techtonic", "Tekniko"]
-    for dc in default_companies:
-        if dc not in companies:
-            companies.append(dc)
     return companies
 
 
@@ -788,17 +783,17 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
 
     # 4. Government ID / PAN / Aadhaar / Passport
     if any(k in q for k in ["pan card", "pan number", "pan no", "pancard"]):
-        return str(personals.get("pan_card_number", "HMDPK5264C"))
+        return str(personals.get("pan_card_number", ""))
     if any(k in q for k in ["aadhaar", "aadhar"]):
         return str(personals.get("aadhaar", "NA"))
     if "passport" in q:
         return str(personals.get("passport", "Yes"))
     if any(k in q for k in ["gov id", "id number"]):
-        return str(personals.get("pan_card_number", "HMDPK5264C"))
+        return str(personals.get("pan_card_number", ""))
 
     # 5. Date of Birth (DOB)
     if any(k in q for k in ["dob", "date of birth", "birth date", "birthdate"]):
-        return str(personals.get("dob", "15/08/1999"))
+        return str(personals.get("dob", ""))
 
     # 6. Statutory & Employment Documents (PF, UAN, Form 16, Payslips)
     # e.g. "Do have PF & Form 16?", "Are you having PF and UAN number", "Do you have Form 16?"
@@ -920,7 +915,7 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
     # 16.9 Current Payroll Organization / Employer / Payroll Company
     # (Must be checked BEFORE is_prior_company_question so 'Which is your Payroll Company?' returns candidate's employer)
     if any(k in q for k in ["payroll company", "payroll organization", "current payroll", "current employer", "current organization", "present company", "present employer", "current organization"]):
-        return str(personals.get("current_company", "Lemon Tree Hotels Limited"))
+        return str(personals.get("current_company", ""))
 
     # 17. Ex-employee / previous affiliation / prior application / cooling off questions
     # e.g. "Have you worked in / applied to Deloitte earlier?", "Have you worked with cognizant before?", "Are you an ex-employee of TCS?"
@@ -939,37 +934,39 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
 
     # 19. Current Company / Employer / Organization / Payroll
     if any(k in q for k in ["company", "employer", "organization", "firm", "workplace", "payroll company"]):
-        return str(personals.get("current_company", "Lemon Tree Hotels Limited"))
+        return str(personals.get("current_company", ""))
 
     # 20. Open-ended / Descriptive / Why are you interested / About yourself
     if any(k in q for k in ["why are you interested", "why you are interested", "why do you want", "why should we hire", "tell us about", "about yourself", "cover letter", "pitch", "brief summary", "introduce yourself"]):
-        return str(personals.get("resume_headline", "Data Engineer with 3+ years of expertise in designing scalable data pipelines and ETL processes using Python, SQL, Spark, and AWS."))
+        return str(personals.get("resume_headline", ""))
 
     # 21. Location / City / Relocation City
     if any(k in q for k in ["city", "residing", "relocate", "location", "where do you live"]):
         if any(q.startswith(w) for w in ["are you", "have you", "do you", "can you", "will you"]) and not any(k in q for k in ["which", "what", "select", "enter", "name"]):
             return "Yes"
+        locs = personals.get("target_locations", [])
         if "preferred" in q or "desired" in q:
-            return "Gurugram, Noida, Delhi NCR"
-        return str(personals.get("current_city", "Gurugram"))
+            return ", ".join(locs) if locs else str(personals.get("current_city", ""))
+        return str(personals.get("current_city", ""))
     if any(k in q for k in ["preferred location", "preferred city", "desired location"]):
-        return "Gurugram, Noida, Delhi NCR"
+        locs = personals.get("target_locations", [])
+        return ", ".join(locs) if locs else str(personals.get("current_city", ""))
 
     # 22. Job Title / Designation
     if any(k in q for k in ["designation", "job title", "current role", "current designation"]):
-        return "Data Engineer"
+        return str(personals.get("job_title", "Software Engineer"))
 
     # 23. Contact Details
     if any(k in q for k in ["phone", "mobile", "contact number", "whatsapp"]):
-        return str(personals.get("phone", "9667267972"))
+        return str(personals.get("phone", ""))
     if "email" in q:
-        return str(personals.get("email", "ankit.k.j1999@gmail.com"))
+        return str(personals.get("email", ""))
 
     # 23.1 Profile and Portfolio Links
     if any(k in q for k in ["linkedin", "linked in", "linkedin profile", "linkedin url"]):
-        return str(personals.get("linkedin_url", "https://www.linkedin.com/in/ankitkj1999"))
+        return str(personals.get("linkedin_url", ""))
     if any(k in q for k in ["website", "portfolio", "github", "git hub", "blog", "personal website", "personal url"]):
-        return str(personals.get("portfolio_url", "https://ankitkj1999.github.io"))
+        return str(personals.get("portfolio_url", ""))
 
     # 24. Reason for job change
     if any(k in q for k in ["reason for change", "reason for job change", "why are you looking"]):
@@ -1476,11 +1473,11 @@ def handle_drawer_checkboxes(driver: WebDriver, drawer, question: str, personals
     return False
 
 
-def parse_dob_string(dob_str: str = "15/08/1999") -> dict:
+def parse_dob_string(dob_str: str = "01/01/1998") -> dict:
     """Parses date of birth into day (DD), month (MM), year (YYYY) components."""
-    dob_str = str(dob_str or "15/08/1999").strip()
+    dob_str = str(dob_str or "01/01/1998").strip()
     parts = re.split(r'[-/.\s]+', dob_str)
-    day, month, year = "15", "08", "1999"
+    day, month, year = "01", "01", "1998"
     if len(parts) >= 3:
         if len(parts[0]) == 4:  # YYYY-MM-DD
             year, month, day = parts[0], parts[1], parts[2]
@@ -1490,15 +1487,15 @@ def parse_dob_string(dob_str: str = "15/08/1999") -> dict:
     try:
         d_val = f"{int(day):02d}"
     except Exception:
-        d_val = "15"
+        d_val = "01"
     try:
         m_val = f"{int(month):02d}"
     except Exception:
-        m_val = "08"
+        m_val = "01"
     try:
         y_val = f"{int(year)}"
     except Exception:
-        y_val = "1999"
+        y_val = "1998"
 
     return {
         "day": d_val,
@@ -1532,7 +1529,7 @@ def handle_drawer_dob_picker(driver: WebDriver, drawer, personals: dict, current
         triplet_visible = has_triplet and any(i.is_displayed() for i in (day_inps + month_inps + year_inps))
 
         if triplet_visible or (is_dob_context and has_triplet):
-            dob_info = parse_dob_string(personals.get("dob", "15/08/1999"))
+            dob_info = parse_dob_string(personals.get("dob", "01/01/1998"))
             d_val = dob_info["day"]
             m_val = dob_info["month"]
             y_val = dob_info["year"]
@@ -1616,7 +1613,7 @@ def handle_drawer_dob_picker(driver: WebDriver, drawer, personals: dict, current
         visible_date_inputs = [di for di in date_inputs if di.is_displayed()]
         if visible_date_inputs and (is_dob_context or "date" in q_low):
             target_di = visible_date_inputs[0]
-            dob_info = parse_dob_string(personals.get("dob", "15/08/1999"))
+            dob_info = parse_dob_string(personals.get("dob", "01/01/1998"))
             inp_type = (target_di.get_attribute("type") or "").lower()
             val_to_fill = dob_info["iso"] if inp_type == "date" else dob_info["slash"]
 

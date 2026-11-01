@@ -26,7 +26,7 @@ def mock_driver():
 def sample_config():
     return {
         "personals": {
-            "full_name": "Ankit Kumar",
+            "full_name": "Test Candidate",
             "notice_period_days": 30,
             "current_ctc_lpa": 20,
             "expected_ctc_lpa": 24,

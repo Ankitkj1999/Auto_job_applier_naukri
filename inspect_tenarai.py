@@ -11,6 +11,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 logger = logging.getLogger("InspectTenarai")
 
 config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+if not os.path.isfile(config_path):
+    config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.example.json")
 with open(config_path, "r", encoding="utf-8") as f:
     config = json.load(f)
 
@@ -75,7 +77,7 @@ try:
     logger.info(f"Current URL after click: {driver.current_url}")
 
     # Screenshot
-    ss_path = "/home/ankit/.gemini/antigravity-cli/brain/c5810246-7d62-4e28-a522-909c60a69155/apply_clicked.png"
+    ss_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "apply_clicked.png")
     driver.save_screenshot(ss_path)
     logger.info(f"Saved screenshot to {ss_path}")
 

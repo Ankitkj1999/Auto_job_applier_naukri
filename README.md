@@ -51,8 +51,12 @@ cp /path/to/my_resume.pdf ./My_Resume.pdf
 ```
 *(The bot auto-detects any `.pdf` file in the project folder if `default_resume_path` is omitted or empty).*
 
-### Step 2: Edit `config.json`
-Configure your personal information, target roles, and notice period in `config.json` (see full guide below).
+### Step 2: Create & Edit `config.json`
+Copy the template configuration file:
+```bash
+cp config.example.json config.json
+```
+Then edit `config.json` with your personal information, contact info, target roles, skills, and notice period (see full guide below). Note: `config.json` is automatically git-ignored to keep your personal data private.
 
 ### Step 3: Run the Bot
 Use the built-in one-click launcher:
@@ -106,7 +110,7 @@ All behaviors are customized through `config.json`:
     "graduation_year": "2023",
     "graduation_years": "2019 - 2023",
     "preferred_interview_time": "1:30 PM",
-    "dob": "15/08/1999",
+    "dob": "01/01/1998",
     "resume_headline": "Data Engineer with 3+ years in Python, SQL, Spark & AWS...",
     "default_resume_path": ""
   }
@@ -165,7 +169,7 @@ crontab -e
 ```
 Add the following line:
 ```cron
-0 9 * * 1-5 /home/ankit/Documents/Code/Auto_job_applier_naukri/start.sh boost >> /home/ankit/Documents/Code/Auto_job_applier_naukri/cron.log 2>&1
+0 9 * * 1-5 /path/to/Auto_job_applier_naukri/start.sh boost >> /path/to/Auto_job_applier_naukri/cron.log 2>&1
 ```
 
 ---

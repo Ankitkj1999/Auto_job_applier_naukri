@@ -48,6 +48,12 @@ def run_dry_run(max_cards: int = 15, actual_submit: bool = False):
        - Validates whether 1-click apply or drawer is triggered
     """
     config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+    if not os.path.isfile(config_path):
+        example_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.example.json")
+        if os.path.isfile(example_path):
+            config_path = example_path
+        else:
+            raise FileNotFoundError("Neither config.json nor config.example.json was found.")
     with open(config_path, "r", encoding="utf-8") as f:
         config = json.load(f)
 

@@ -130,15 +130,20 @@ def test_resolve_text_questions():
         "expected_ctc_lpa": 24,
         "notice_period_days": 30,
         "total_experience_years": 3.5,
-        "current_company": "Lemon Tree Hotels Limited",
+        "current_company": "Acme Tech Limited",
+        "worked_companies": ["Acme Tech Limited", "Beta Corp", "Zalon Tech"],
         "current_city": "Gurugram",
         "class_10_year": "2016",
         "class_12_year": "2018",
         "graduation_year": "2023",
         "graduation_years": "2019 - 2023",
         "preferred_interview_time": "1:30 PM",
-        "phone": "9667267972",
-        "email": "ankit.k.j1999@gmail.com",
+        "phone": "9876543210",
+        "email": "candidate@example.com",
+        "pan_card_number": "ABCDE1234F",
+        "dob": "01/01/1998",
+        "linkedin_url": "https://www.linkedin.com/in/test-candidate",
+        "portfolio_url": "https://test-candidate.example.com",
     }
     skills_exp = {
         "python": 3,
@@ -175,13 +180,13 @@ def test_resolve_text_questions():
     assert resolve_text_question("College duration (from - to years)", personals, skills_exp) == "2019 - 2023"
 
     # Personal details
-    assert resolve_text_question("What is your current company name?", personals, skills_exp) == "Lemon Tree Hotels Limited"
+    assert resolve_text_question("What is your current company name?", personals, skills_exp) == "Acme Tech Limited"
     assert resolve_text_question("What is your current city / location?", personals, skills_exp) == "Gurugram"
     assert resolve_text_question("Highest qualification / degree", personals, skills_exp) == "B.Tech"
 
     # PAN Card / Government ID
-    assert resolve_text_question("What is your PAN Card Number?", personals, skills_exp) == "HMDPK5264C"
-    assert resolve_text_question("Please enter PAN number", personals, skills_exp) == "HMDPK5264C"
+    assert resolve_text_question("What is your PAN Card Number?", personals, skills_exp) == "ABCDE1234F"
+    assert resolve_text_question("Please enter PAN number", personals, skills_exp) == "ABCDE1234F"
 
     # Ex-Employee & Prior Company Questions
     assert resolve_text_question("Are you ex-infosys employee ?if yes mention your id", personals, skills_exp) == "No"
@@ -208,8 +213,8 @@ def test_resolve_text_questions():
     assert resolve_text_question("Rate your Python experience (0-99)", personals, skills_exp, whole_number=True) == "8"
 
     # DOB & Timing & LWD
-    assert resolve_text_question("What is your DOB?", personals, skills_exp) == "15/08/1999"
-    assert resolve_text_question("Date of Birth...", personals, skills_exp) == "15/08/1999"
+    assert resolve_text_question("What is your DOB?", personals, skills_exp) == "01/01/1998"
+    assert resolve_text_question("Date of Birth...", personals, skills_exp) == "01/01/1998"
     assert resolve_text_question("Available timing...", personals, skills_exp) == "1:30 PM"
     assert resolve_text_question("what is Your LWD?...", personals, skills_exp) == "30 Days"
 
@@ -227,14 +232,14 @@ def test_resolve_text_questions():
     assert resolve_text_question("Have you worked with cognizant before?", personals, skills_exp) == "No"
     assert resolve_text_question("Are you an ex-Infosys employee? If Yes: Please provide your Infosys Employee ID, If No: Mention NA", personals, skills_exp) == "NA"
     assert resolve_text_question("Have you worked for TCS earlier?", personals, skills_exp) == "No"
-    assert resolve_text_question("Have you worked with Lemon Tree Hotels before?", personals, skills_exp) == "Yes"
-    assert resolve_text_question("Have you worked with Zalon earlier?", personals, skills_exp) == "Yes"
+    assert resolve_text_question("Have you worked with Acme Tech Limited before?", personals, skills_exp) == "Yes"
+    assert resolve_text_question("Have you worked with Zalon Tech earlier?", personals, skills_exp) == "Yes"
     assert resolve_text_question("Have you ever served in the military?", personals, skills_exp) == "No"
     assert resolve_text_question("Have you been employed by Happiest Minds before?", personals, skills_exp) == "No"
 
     # Payroll questions must return current company, NEVER 'No'
-    assert resolve_text_question("Which is your Payroll Company?", personals, skills_exp) == "Lemon Tree Hotels Limited"
-    assert resolve_text_question("Current Payroll Organization", personals, skills_exp) == "Lemon Tree Hotels Limited"
+    assert resolve_text_question("Which is your Payroll Company?", personals, skills_exp) == "Acme Tech Limited"
+    assert resolve_text_question("Current Payroll Organization", personals, skills_exp) == "Acme Tech Limited"
 
     # On-site / Virtual interview questions
     assert resolve_text_question("Are you available for a face-to-face interview in Hyderabad on Saturday 31 Oct?", personals, skills_exp) == "Yes"
@@ -247,8 +252,8 @@ def test_resolve_text_questions():
     assert resolve_text_question('Graduation (Year of Passing, Percentage/CGPA)"', personals, skills_exp) == "2023, 75%"
 
     # Links & Offers
-    assert resolve_text_question("LinkedIn Profile", personals, skills_exp) == "https://www.linkedin.com/in/ankitkj1999"
-    assert resolve_text_question("Website", personals, skills_exp) == "https://ankitkj1999.github.io"
+    assert resolve_text_question("LinkedIn Profile", personals, skills_exp) == "https://www.linkedin.com/in/test-candidate"
+    assert resolve_text_question("Website", personals, skills_exp) == "https://test-candidate.example.com"
     assert resolve_text_question("Are you holding any Offer? If Yes, Please mention the Offered CTC", personals, skills_exp) == "No"
     assert resolve_text_question("Have applied jobs direct or any other vendors for Tata Elxsi: - Yes/No", personals, skills_exp) == "No"
 
@@ -263,6 +268,8 @@ def test_resolve_chip_choices():
 
     personals = {
         "total_experience_years": 3.5,
+        "current_company": "Acme Tech Limited",
+        "worked_companies": ["Acme Tech Limited"],
         "class_10_year": "2016",
         "class_12_year": "2018",
         "graduation_year": "2023",
@@ -332,7 +339,7 @@ def test_resolve_chip_choices():
     chosen_wipro = resolve_chip_choice("Are you Wipro Ex Employee?", yn_chips, personals)
     assert chosen_wipro is not None
     assert chosen_wipro.text == "No"
-    chosen_lt = resolve_chip_choice("Have you worked with Lemon Tree Hotels before?", yn_chips, personals)
+    chosen_lt = resolve_chip_choice("Have you worked with Acme Tech Limited before?", yn_chips, personals)
     assert chosen_lt is not None
     assert chosen_lt.text == "Yes"
     # Military service chip choice: Must select "Never served"
@@ -525,12 +532,12 @@ def test_check_drawer_completed():
             return []
 
     # Greeting message should not mark completed
-    greeting_drawer = DummyDrawer(["Hi Ankit, thank you for showing interest. Kindly answer all the recruiter's questions"])
+    greeting_drawer = DummyDrawer(["Hi Candidate, thank you for showing interest. Kindly answer all the recruiter's questions"])
     assert check_drawer_completed(greeting_drawer) is False
 
     # Completion message inside drawer should return True
     completed_drawer = DummyDrawer([
-        "Hi Ankit, thank you for showing interest.",
+        "Hi Candidate, thank you for showing interest.",
         "Thank you for your responses! Your application has been submitted to Capgemini.",
     ])
     assert check_drawer_completed(completed_drawer) is True
@@ -1542,7 +1549,11 @@ def test_handle_drawer_checkboxes_dbt_and_deloitte():
         def find_elements(self, by, xpath):
             return []
 
-    personals = {"target_locations": ["Gurugram", "Noida", "Delhi / NCR"]}
+    personals = {
+        "target_locations": ["Gurugram", "Noida", "Delhi / NCR"],
+        "current_company": "Acme Tech Limited",
+        "worked_companies": ["Acme Tech Limited"],
+    }
 
     # Test 1: DBT question with 3 checkboxes: "Yes", "No", "Skip this question"
     # Must check "Yes" ONLY and leave "Skip this question" and "No" UNCHECKED!
@@ -1572,12 +1583,12 @@ def test_handle_drawer_checkboxes_dbt_and_deloitte():
     assert cb_no2.checked is True
     assert cb_skip2.checked is False
 
-    # Test 3: Lemon Tree Hotels (worked company) -> Must check "Yes" ONLY!
+    # Test 3: Acme Tech Limited (worked company) -> Must check "Yes" ONLY!
     cb_yes3 = MockCheckbox("Yes", "cb_yes3")
     cb_no3 = MockCheckbox("No", "cb_no3")
     drawer3 = MockDrawer([cb_yes3, cb_no3])
     driver3 = MockDriver()
-    res3 = handle_drawer_checkboxes(driver3, drawer3, "Have you worked with Lemon Tree Hotels before?", personals)
+    res3 = handle_drawer_checkboxes(driver3, drawer3, "Have you worked with Acme Tech Limited before?", personals)
     assert res3 is True
     assert cb_yes3.checked is True
     assert cb_no3.checked is False
@@ -2265,7 +2276,7 @@ def test_engage_header_notifications_nvite_priority_and_apply(tmp_path, monkeypa
     driver = MockDriver()
     config = {
         "personals": {
-            "full_name": "Ankit Kumar",
+            "full_name": "Test Candidate",
         }
     }
 

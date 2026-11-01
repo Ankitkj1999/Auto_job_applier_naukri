@@ -1,0 +1,61 @@
+# ==============================================================================
+# Git Ignore for Naukri Auto Applier & Profile Booster
+# ==============================================================================
+
+# Personal Configuration
+# Copy config.example.json -> config.json and customize with your details.
+config.json
+
+# Resumes and Personal Documents
+*.pdf
+*.docx
+*.doc
+resumes/
+
+# Runtime Logs
+*.log
+naukri_bot.log
+cron.log
+
+# User-specific Runtime Data & Application History
+applied_jobs.csv
+external_jobs.csv
+external_jobs_tracker.md
+latest_run_summary.md
+insights.html
+screening_questions.json
+application_insights.json
+profile_booster_state.json
+search_appearances_keywords.json
+
+# Local Chrome User Data / Browser Session Profiles
+.naukri-bot-profile/
+.chrome-profile/
+
+# Screenshots & Inspection Artifacts
+*.png
+*.jpg
+*.jpeg
+
+# Python Cache & Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Testing Cache
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual Environments
+.venv/
+venv/
+env/
+ENV/
+
+# IDE & OS Metadata
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo

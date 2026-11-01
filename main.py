@@ -26,10 +26,20 @@ logging.basicConfig(
 logger = logging.getLogger("NaukriBot")
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+CONFIG_EXAMPLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.example.json")
 
 
 def load_config() -> dict:
     if not os.path.isfile(CONFIG_PATH):
+        if os.path.isfile(CONFIG_EXAMPLE_PATH):
+            raise FileNotFoundError(
+                f"\n{'='*70}\n"
+                f"Configuration file 'config.json' not found!\n\n"
+                f"Please initialize your configuration by copying 'config.example.json':\n"
+                f"  cp config.example.json config.json\n\n"
+                f"Then edit 'config.json' with your personal details and job search criteria.\n"
+                f"{'='*70}"
+            )
         raise FileNotFoundError(f"Configuration file not found at: {CONFIG_PATH}")
     with open(CONFIG_PATH, "r", encoding="utf-8") as f:
         return json.load(f)

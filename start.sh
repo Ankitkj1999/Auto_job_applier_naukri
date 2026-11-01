@@ -48,5 +48,22 @@ if [ ! -f "$VENV_DIR/.deps_installed" ]; then
     echo "Dependencies installed successfully!"
 fi
 
-# 4) Run the bot
+# 4) Check for config.json
+if [ ! -f "config.json" ]; then
+    if [ -f "config.example.json" ]; then
+        echo "Notice: 'config.json' not found."
+        echo "Creating 'config.json' from 'config.example.json'..."
+        cp config.example.json config.json
+        echo ""
+        echo "✓ Created template 'config.json'!"
+        echo "Please edit 'config.json' with your personal details, resume path, and job criteria before running."
+        echo "Example: nano config.json or code config.json"
+        exit 0
+    else
+        echo "Error: Neither 'config.json' nor 'config.example.json' was found."
+        exit 1
+    fi
+fi
+
+# 5) Run the bot
 exec "$VENV_PY" main.py "$@"

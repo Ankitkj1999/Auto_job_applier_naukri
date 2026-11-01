@@ -44,6 +44,8 @@ from keyword_optimizer import (
     save_recruiter_search_keywords,
     load_recruiter_search_keywords,
     OPTIMIZED_PROFILE_SUMMARY,
+    get_curated_headlines,
+    generate_dynamic_profile_summary,
 )
 
 DEFAULT_RESUME_HEADLINES = [c["headline"] for c in OPTIMIZED_KEYWORD_CLUSTERS]
@@ -90,20 +92,7 @@ def select_next_resume_headline(current_headline: str, config: dict) -> str:
     Guarantees that the chosen headline is distinctly different from the current headline,
     preventing robotic daily repetition or trivial period-toggling.
     """
-    personals = config.get("personals", {})
-    configured_headlines = personals.get("resume_headlines")
-    single_headline = personals.get("resume_headline", "").strip()
-
-    if configured_headlines and isinstance(configured_headlines, list) and len(configured_headlines) > 0:
-        candidates = [h.strip() for h in configured_headlines if h and h.strip()]
-    elif single_headline:
-        if single_headline not in DEFAULT_RESUME_HEADLINES:
-            candidates = [single_headline] + [h for h in DEFAULT_RESUME_HEADLINES if h != single_headline]
-        else:
-            candidates = DEFAULT_RESUME_HEADLINES
-    else:
-        candidates = DEFAULT_RESUME_HEADLINES
-
+    candidates = get_curated_headlines(config)
     if not candidates:
         candidates = DEFAULT_RESUME_HEADLINES
 
@@ -635,17 +624,29 @@ def optimize_and_apply_recommended_jobs(
                         reason = None
 
                     if reason:
-                        # Safety check: NEVER hide jobs that belong to candidate's core Data Engineering domain!
-                        is_data_domain = any(k in title.lower() for k in [
+                        # Safety check: NEVER hide jobs that belong to candidate's core professional domain!
+                        candidate_domain_terms = set(search_cfg.get("title_mandatory_words", []))
+                        for term in search_cfg.get("search_terms", []):
+                            candidate_domain_terms.update(term.lower().split())
+                        if personals.get("job_title"):
+                            candidate_domain_terms.update(personals.get("job_title", "").lower().split())
+                        for skill in (personals.get("skills_experience") or {}).keys():
+                            candidate_domain_terms.add(skill.lower())
+
+                        default_domain = [
                             "data", "analytics", "etl", "spark", "pyspark", "databricks",
                             "snowflake", "big data", "dwh", "pipeline", "platform", "fabric",
                             "warehouse", "sql developer", "bi developer", "migration", "integration",
                             "data factory", "adf", "lakehouse", "informatica", "bigquery", "redshift"
-                        ])
+                        ]
+                        candidate_domain_terms.update(default_domain)
+                        candidate_domain_terms = {t for t in candidate_domain_terms if len(t) >= 3 and t not in {"and", "the", "for", "with"}}
 
-                        if is_data_domain:
+                        is_domain_match = any(k in title.lower() for k in candidate_domain_terms)
+
+                        if is_domain_match:
                             # Skip without negative feedback to preserve Naukri's recommendation algorithm
-                            logger.info(f"  [Skip - Domain Match] \"{title}\" at \"{company}\" [{exp_str}, {job_loc}] -> Reason: '{reason}' (Skipping without hiding to keep data recommendations intact)")
+                            logger.info(f"  [Skip - Domain Match] \"{title}\" at \"{company}\" [{exp_str}, {job_loc}] -> Reason: '{reason}' (Skipping without hiding to keep core recommendations intact)")
                             continue
 
                         max_hides = settings.get("max_hides_per_session", 3)
@@ -1301,7 +1302,7 @@ def update_profile_summary(driver: WebDriver, config: dict, force: bool = False)
     Updated with natural cadence (e.g. once every 7 days or when text changes).
     """
     personals = config.get("personals", {}) if config else {}
-    target_summary = personals.get("profile_summary") or OPTIMIZED_PROFILE_SUMMARY
+    target_summary = personals.get("profile_summary") or generate_dynamic_profile_summary(config) or OPTIMIZED_PROFILE_SUMMARY
     target_summary = target_summary.strip()
 
     state = load_booster_state()

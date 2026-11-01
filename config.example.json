@@ -1,6 +1,9 @@
 {
   "personals": {
     "full_name": "Your Full Name",
+    "job_title": "Data Engineer",
+    "highest_qualification": "B.Tech",
+    "education_stream": "Computer Science & Engineering",
     "email": "your.email@example.com",
     "phone": "9876543210",
     "current_city": "Bengaluru",
@@ -223,3 +226,4 @@
     ]
   }
 }
+

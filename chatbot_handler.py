@@ -616,7 +616,9 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
         for text, elem in chip_map.items():
             if y_grad in text:
                 return elem
-        for pref in ["b.tech", "bachelor", "graduate", "b.e", "any graduate"]:
+        candidate_qual = str(personals.get("highest_qualification", "")).strip().lower()
+        pref_list = [p for p in [candidate_qual, "b.tech", "bachelor", "graduate", "b.e", "any graduate"] if p]
+        for pref in pref_list:
             for text, elem in chip_map.items():
                 if pref in text:
                     return elem
@@ -634,13 +636,33 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
     if any(k in q for k in ["notice period", "notice", "how soon", "when can you join", "days to join", "joining time"]) or (
         "joining" in q and not any(k in q for k in ["interview", "attend", "call"])
     ):
-        preferred_labels = ["1 month", "30 days", "15 days or less", "serving notice", "immediate", "30", "15"]
+        np_days = int(personals.get("notice_period_days", 30))
+        np_months = int(personals.get("notice_period_months", max(1, round(np_days / 30))))
+        serving = bool(personals.get("serving_notice", False))
+        preferred_labels = []
+        if serving:
+            preferred_labels.extend(["serving notice", "immediate", "15 days or less", "0-15"])
+        preferred_labels.extend([
+            f"{np_days} days",
+            f"{np_days} day",
+            str(np_days),
+            f"{np_months} month" if np_months == 1 else f"{np_months} months",
+        ])
+        if np_days <= 15:
+            preferred_labels.extend(["immediate", "15 days or less", "15 days", "15"])
+        elif np_days <= 30:
+            preferred_labels.extend(["1 month", "30 days", "30", "15 days or less", "immediate"])
+        elif np_days <= 60:
+            preferred_labels.extend(["2 months", "60 days", "60", "2 month"])
+        elif np_days <= 90:
+            preferred_labels.extend(["3 months", "90 days", "90", "3 month"])
+
         for pref in preferred_labels:
             for text, elem in chip_map.items():
                 if pref in text:
                     return elem
         for text, elem in chip_map.items():
-            if "30" in text or "1 month" in text or "immediate" in text:
+            if str(np_days) in text or (np_days <= 30 and ("30" in text or "1 month" in text or "immediate" in text)):
                 return elem
         return valid_chips[0]
 
@@ -677,15 +699,17 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
     # 6.5 CTC / Salary range chips
     if any(k in q for k in ["ctc", "salary", "compensation", "package", "drawn", "annual"]):
         is_expected = any(k in q for k in ["expected", "ectc", "desired", "expectation"])
-        target_ctc = float(personals.get("expected_ctc_lpa", 24)) if is_expected else float(personals.get("current_ctc_lpa", 20))
-        for text, elem in chip_map.items():
-            m_range = re.search(r'(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?|lac|lacs?)?', text)
-            if m_range:
-                low, high = float(m_range.group(1)), float(m_range.group(2))
-                if low <= target_ctc <= high:
+        configured_ctc = personals.get("expected_ctc_lpa") if is_expected else personals.get("current_ctc_lpa")
+        if configured_ctc is not None:
+            target_ctc = float(configured_ctc)
+            for text, elem in chip_map.items():
+                m_range = re.search(r'(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?|lac|lacs?)?', text)
+                if m_range:
+                    low, high = float(m_range.group(1)), float(m_range.group(2))
+                    if low <= target_ctc <= high:
+                        return elem
+                if str(int(target_ctc)) in text or str(target_ctc) in text:
                     return elem
-            if str(int(target_ctc)) in text or str(target_ctc) in text:
-                return elem
 
     # 7. Ex-employee / previous company / cooling off questions
     if is_prior_company_question(q):
@@ -713,8 +737,11 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
             return elem
 
     # 10. Match primary skills in chips if candidate has them
+    candidate_skills = list((personals.get("skills_experience") or {}).keys()) + personals.get("primary_skills", []) + personals.get("key_skills", [])
+    if not candidate_skills:
+        candidate_skills = ["python", "sql", "snowflake", "aws", "pyspark", "spark", "databricks", "dbt", "etl", "azure", "gcp"]
     for text, elem in chip_map.items():
-        if any(tech in text for tech in ["python", "sql", "snowflake", "aws", "pyspark", "spark", "databricks", "dbt", "etl", "azure", "gcp"]):
+        if any(tech.lower() in text for tech in candidate_skills):
             return elem
 
     # Fallback to the first valid non-empty chip
@@ -826,14 +853,14 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
         has_offer = personals.get("holding_offer", False)
         if not has_offer:
             return "0" if is_wn else "No"
-        offered_ctc = personals.get("offered_ctc_lpa", personals.get("expected_ctc_lpa", 24))
+        offered_ctc = personals.get("offered_ctc_lpa", personals.get("expected_ctc_lpa", 0))
         return sanitize_whole_number(offered_ctc, 0, 99) if is_wn else str(offered_ctc)
 
     # 8.9 Both Current & Expected CTC composite question
     # e.g. "What is your current and expected CTC?", "Please mention your Current CTC & Expected CTC."
     if any(k in q for k in ["current and expected", "current ctc & expected", "current ctc and expected", "cctc and ectc", "cctc & ectc", "current & expected", "current ctc/expected ctc"]):
-        c_ctc = personals.get("current_ctc_lpa", 20)
-        e_ctc = personals.get("expected_ctc_lpa", 24)
+        c_ctc = personals.get("current_ctc_lpa", 0)
+        e_ctc = personals.get("expected_ctc_lpa", 0)
         if is_wn:
             return sanitize_whole_number(c_ctc, 0, 99)
         return f"{c_ctc} LPA / {e_ctc} LPA"
@@ -846,28 +873,30 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
         "current fixed", "annual fixed", "fixed component", "fixed (annual)", "fixed gross",
         "base salary", "basic salary"
     ]):
-        c_ctc = personals.get("current_ctc_lpa", 20)
+        c_ctc = personals.get("current_ctc_lpa", 0)
         return sanitize_whole_number(c_ctc, 0, 99) if is_wn else str(c_ctc)
 
     # 10. Expected CTC
     if any(k in q for k in ["expected ctc", "ectc", "desired salary", "expected salary", "salary expectation", "minimum ctc"]):
-        e_ctc = personals.get("expected_ctc_lpa", 24)
+        e_ctc = personals.get("expected_ctc_lpa", 0)
         return sanitize_whole_number(e_ctc, 0, 99) if is_wn else str(e_ctc)
 
     # 11. General CTC / Salary
     if "ctc" in q or "salary" in q or "compensation" in q:
-        g_ctc = personals.get("expected_ctc_lpa", 24)
+        g_ctc = personals.get("expected_ctc_lpa", personals.get("current_ctc_lpa", 0))
         return sanitize_whole_number(g_ctc, 0, 99) if is_wn else str(g_ctc)
 
     # 12. Notice Period & Last Working Day
+    np_days = personals.get("notice_period_days", 30)
+    np_months = personals.get("notice_period_months", max(1, round(int(np_days) / 30)))
     if any(k in q for k in ["lwd", "last working day", "last working date"]):
-        return "30" if is_wn else "30 Days"
+        return str(np_days) if is_wn else f"{np_days} Days"
     if any(k in q for k in ["notice period", "notice", "days to join", "how many days", "joining time", "serving notice"]):
         if "month" in q:
-            return "1" if is_wn else "1 Month"
+            return str(np_months) if is_wn else (f"{np_months} Month" if int(np_months) == 1 else f"{np_months} Months")
         if "day" in q or is_wn:
-            return str(personals.get("notice_period_days", 30))
-        return "30 Days"
+            return str(np_days)
+        return f"{np_days} Days"
 
     # 13. Education - Marks / Percentage & Career Gaps
     if any(k in q for k in ["gap", "gaps", "career break", "break in education", "education gap"]):
@@ -900,17 +929,19 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
     if any(k in q for k in ["12th", "12 th", "class 12", "class 12th", "class-12", "intermediate", "higher secondary", "hsc", "10+2"]):
         return str(personals.get("class_12_year", "2018"))
 
-    # 16. Education - Graduation / UG / Bachelor / College / B.Tech
+    # 16. Education - Graduation / UG / Bachelor / College / Degree
+    candidate_qual = personals.get("highest_qualification", "B.Tech")
+    candidate_stream = personals.get("education_stream", "Computer Science & Engineering")
     if re.search(r'\b(ug|undergraduate|under graduation|bachelor|graduation|graduate|b\.?tech|b\.?e|college)\b', q) or any(k in q for k in ["bachelor", "graduation", "graduate", "btech", "college duration"]):
         if any(k in q for k in ["duration", "tenure", "years from", "from - to", "range"]):
             return str(personals.get("graduation_years", "2019 - 2023"))
         if any(k in q for k in ["year", "completed", "passing", "passout", "pass out", "batch", "when"]):
             return str(personals.get("graduation_year", "2023"))
         if any(k in q for k in ["stream", "specialization", "branch"]):
-            return "Computer Science & Engineering"
-        return "B.Tech"
+            return str(candidate_stream)
+        return str(candidate_qual)
     if any(k in q for k in ["qualification", "degree", "education", "highest education"]):
-        return "B.Tech"
+        return str(candidate_qual)
 
     # 16.9 Current Payroll Organization / Employer / Payroll Company
     # (Must be checked BEFORE is_prior_company_question so 'Which is your Payroll Company?' returns candidate's employer)
@@ -954,7 +985,11 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
 
     # 22. Job Title / Designation
     if any(k in q for k in ["designation", "job title", "current role", "current designation"]):
-        return str(personals.get("job_title", "Software Engineer"))
+        role = personals.get("job_title") or personals.get("designation")
+        if not role:
+            search_terms = personals.get("search_terms") or []
+            role = search_terms[0] if search_terms else "Software Engineer"
+        return str(role)
 
     # 23. Contact Details
     if any(k in q for k in ["phone", "mobile", "contact number", "whatsapp"]):

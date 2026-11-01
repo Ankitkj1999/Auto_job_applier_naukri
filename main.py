@@ -45,8 +45,22 @@ def load_config() -> dict:
         return json.load(f)
 
 
-def print_banner():
-    print(r"""
+def print_banner(config=None):
+    tagline = "Configured for: Smart Career Automation"
+    if config:
+        personals = config.get("personals", {})
+        search_cfg = config.get("search", {})
+        role = personals.get("job_title") or (search_cfg.get("search_terms") or ["Technology Professional"])[0]
+        skills = list((personals.get("skills_experience") or {}).keys())[:2]
+        locs = personals.get("target_locations", []) or search_cfg.get("locations", [])
+        parts = [role]
+        if skills:
+            parts.extend(skills)
+        if locs:
+            parts.append(locs[0])
+        tagline = "Configured for: " + " | ".join(parts)
+
+    print(rf"""
 ========================================================================
    _  __           __       _     ___       __         ___               ___         
   / |/ /___ _ __ __/ /__ ____(_)   / _ | __ __/ /____    / _ | ___  ___   / (_)__ ____
@@ -55,14 +69,14 @@ def print_banner():
                                                                /_/  /_/                   
 ========================================================================
   Auto Job Applier & Daily Profile Booster for Naukri.com
-  Configured for: Data Engineer | AWS | PySpark | Delhi NCR
+  {tagline}
 ========================================================================
 """)
 
 
 def main():
-    print_banner()
     config = load_config()
+    print_banner(config)
 
     # If an argument is provided (e.g. `python main.py boost` or `python main.py apply`)
     arg = sys.argv[1].lower() if len(sys.argv) > 1 else None
@@ -71,7 +85,7 @@ def main():
         print("Choose an action:")
         print("  1) Full Profile Booster (Resume sync, headline rotation, notifications, recruiter actions)")
         print("  2) Quick Profile Freshness Boost (Smart headline keyword rotation & Resdex touch ~30s)")
-        print("  3) Auto-Apply to Jobs (Search Data Engineer roles & apply)")
+        print("  3) Auto-Apply to Jobs (Search target roles & apply)")
         print("  4) Full Automation (Full Booster + Native Neo Agent + Search Auto-Apply)")
         print("  5) External Jobs Tracker (View / Sync Priority External Jobs)")
         print("  6) Generate Insights Dashboard (Build insights.html)")

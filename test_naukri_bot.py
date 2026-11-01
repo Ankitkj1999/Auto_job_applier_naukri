@@ -2289,6 +2289,216 @@ def test_engage_header_notifications_nvite_priority_and_apply(tmp_path, monkeypa
     assert driver.apply_btn.clicked is True
 
 
+def test_data_analyst_and_modular_profile_resolution():
+    from chatbot_handler import resolve_text_question, resolve_chip_choice
+
+    personals = {
+        "job_title": "Data Analyst",
+        "highest_qualification": "Bachelor of Science (Statistics)",
+        "education_stream": "Statistics & Data Science",
+        "current_ctc_lpa": 11,
+        "expected_ctc_lpa": 15,
+        "notice_period_days": 15,
+        "notice_period_months": 1,
+        "serving_notice": True,
+        "total_experience_years": 3.0,
+        "current_company": "Insight Analytics Ltd",
+        "worked_companies": ["Insight Analytics Ltd"],
+        "current_city": "Bengaluru",
+        "target_locations": ["Bengaluru", "Hyderabad"],
+        "class_10_year": "2016",
+        "class_12_year": "2018",
+        "graduation_year": "2022",
+        "graduation_years": "2018 - 2022",
+        "preferred_interview_time": "2:30 PM",
+        "phone": "9876543210",
+        "email": "analyst@example.com",
+        "dob": "01/01/1998",
+        "skills_experience": {
+            "sql": 3,
+            "power bi": 3,
+            "tableau": 2,
+            "excel": 4,
+            "python": 2
+        }
+    }
+    skills_exp = personals["skills_experience"]
+
+    # Role / Designation question
+    assert resolve_text_question("What is your current designation / job title?", personals, skills_exp) == "Data Analyst"
+    assert resolve_text_question("Current role", personals, skills_exp) == "Data Analyst"
+
+    # Qualification & Stream questions
+    assert resolve_text_question("Highest qualification / degree", personals, skills_exp) == "Bachelor of Science (Statistics)"
+    assert resolve_text_question("Graduation stream / branch / specialization", personals, skills_exp) == "Statistics & Data Science"
+
+    # Notice Period
+    assert resolve_text_question("What is your Notice Period?", personals, skills_exp) == "15 Days"
+    assert resolve_text_question("How many days to join?", personals, skills_exp) == "15"
+
+    # CTC
+    assert resolve_text_question("Current CTC & Expected CTC", personals, skills_exp) == "11 LPA / 15 LPA"
+    assert resolve_text_question("Please share your current CTC in LPA", personals, skills_exp) == "11"
+    assert resolve_text_question("What is your expected salary", personals, skills_exp) == "15"
+
+    # Chip resolution: Notice period with serving notice preference
+    class MockChip:
+        def __init__(self, text):
+            self.text = text
+
+    chips_notice = [MockChip("60 Days"), MockChip("15 days or less"), MockChip("90 Days")]
+    picked = resolve_chip_choice("Notice period to join", chips_notice, personals)
+    assert picked.text == "15 days or less"
+
+    # Chip resolution: Candidate skills (Power BI match)
+    chips_tech = [MockChip("Java"), MockChip("Ruby on Rails"), MockChip("Power BI")]
+    picked_tech = resolve_chip_choice("Select your core expertise", chips_tech, personals)
+    assert picked_tech.text == "Power BI"
+
+    # Chip resolution: Highest qualification match
+    chips_edu = [MockChip("High School"), MockChip("Bachelor of Science (Statistics)"), MockChip("Diploma")]
+    picked_edu = resolve_chip_choice("Select your highest degree", chips_edu, personals)
+    assert picked_edu.text == "Bachelor of Science (Statistics)"
+
+
+def test_dynamic_headline_generation_for_any_role():
+    from keyword_optimizer import (
+        generate_dynamic_headlines_for_candidate,
+        evaluate_headline_quality,
+        get_curated_headlines,
+        MAX_HEADLINE_LENGTH,
+    )
+
+    da_config = {
+        "personals": {
+            "job_title": "Data Analyst",
+            "total_experience_years": 3,
+            "notice_period_days": 30,
+            "skills_experience": {
+                "SQL": 3,
+                "Power BI": 3,
+                "Tableau": 2,
+                "Python": 2,
+                "Excel": 4
+            }
+        }
+    }
+
+    headlines = generate_dynamic_headlines_for_candidate(da_config)
+    assert len(headlines) >= 4
+    for h in headlines:
+        assert len(h) <= MAX_HEADLINE_LENGTH
+        assert "Data Analyst" in h
+        assert "3 YOE" in h or "3 Yrs" in h
+        assert "30 Days Notice" in h
+        # Must evaluate cleanly with high score
+        eval_res = evaluate_headline_quality(h, config=da_config)
+        assert eval_res["is_valid"] is True
+        assert eval_res["score"] == 100, f"Expected 100 score for '{h}', got: {eval_res['feedback']}"
+
+    # get_curated_headlines should return the candidate's dynamic headlines, not the default Data Engineer clusters
+    curated = get_curated_headlines(da_config)
+    assert len(curated) >= 4
+    assert all("Data Analyst" in h for h in curated)
+    assert not any("PySpark, Databricks, AWS" in h for h in curated)
+
+
+def test_dynamic_profile_summary_generation():
+    from keyword_optimizer import generate_dynamic_profile_summary
+
+    config = {
+        "personals": {
+            "job_title": "Business Intelligence Analyst",
+            "total_experience_years": 4,
+            "notice_period_days": 15,
+            "skills_experience": {
+                "Power BI": 4,
+                "SQL": 4,
+                "Tableau": 3,
+                "DAX": 3
+            }
+        }
+    }
+
+    summary = generate_dynamic_profile_summary(config)
+    assert "Business Intelligence Analyst" in summary
+    assert "4+ years" in summary
+    assert "Power BI" in summary
+    assert "SQL" in summary
+    assert "15 Days Notice" in summary
+
+
+def test_recommended_jobs_safe_hiding_data_analyst_domain():
+    from profile_booster import optimize_and_apply_recommended_jobs
+
+    class MockAnalystCard:
+        def __init__(self, title="Power BI Lead", exp="8-12 Yrs", loc="Bengaluru"):
+            self.title = title
+            self.exp = exp
+            self.loc = loc
+            self.hidden_clicked = False
+            self.text = title
+
+        def get_attribute(self, name):
+            if name == "data-job-id":
+                return "test_analyst_job_9999"
+            return ""
+
+        def find_elements(self, by, val):
+            if "title" in val:
+                return [MockAnalystCard(self.title)]
+            if "subTitle" in val or "company" in val:
+                return [MockAnalystCard("Global Corp")]
+            if "ellipsis" in val and "valignM" in val:
+                return [MockAnalystCard(self.exp), MockAnalystCard(self.loc)]
+            if "Hide" in val:
+                self.hidden_clicked = True
+                return [MockAnalystCard("Hide")]
+            return []
+
+    class MockDriver:
+        def __init__(self, card):
+            self.visited_urls = []
+            self.card = card
+
+        def get(self, url):
+            self.visited_urls.append(url)
+
+        def find_elements(self, by, val):
+            if "tab-wrapper" in val or "tab-list-item" in val or "chip" in val:
+                return [MockAnalystCard("Top Candidate")]
+            if "jobTuple" in val:
+                return [self.card]
+            return []
+
+        def execute_script(self, script, *args):
+            pass
+
+    card = MockAnalystCard(title="Power BI Lead", exp="8-12 Yrs", loc="Bengaluru")
+    driver = MockDriver(card)
+    analyst_config = {
+        "personals": {
+            "job_title": "Data Analyst",
+            "skills_experience": {"Power BI": 3, "SQL": 3}
+        },
+        "search": {
+            "title_mandatory_words": ["data analyst", "power bi"],
+            "title_bad_words": ["Lead", "Architect"],
+            "min_experience": 1,
+            "max_experience": 5,
+        },
+        "settings": {
+            "max_hides_per_session": 3
+        }
+    }
+
+    summary = optimize_and_apply_recommended_jobs(driver, analyst_config)
+    # The job failed title ("Lead"), but because it contains "power bi", it should NOT be hidden!
+    assert card.hidden_clicked is False
+    assert summary["hidden"] == 0
+
+
+
 
 
 

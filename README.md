@@ -90,13 +90,18 @@ You can run specific routines directly from the CLI or shell script:
 
 ## ⚙️ `config.json` Configuration Guide
 
-All behaviors are customized through `config.json`:
+All bot behaviors are 100% driven by `config.json` without requiring any code edits. Pre-built templates are available for different roles:
+- **Data Engineer:** [`config.example.json`](./config.example.json)
+- **Data Analyst:** [`presets/data_analyst_config.example.json`](./presets/data_analyst_config.example.json)
 
 ### 1. `personals` (Candidate Profile & Answers)
 ```json
 {
   "personals": {
     "full_name": "Your Name",
+    "job_title": "Data Analyst",
+    "highest_qualification": "Bachelor's Degree",
+    "education_stream": "Analytics / Computer Applications",
     "email": "your.email@example.com",
     "phone": "9876543210",
     "current_city": "Gurugram",
@@ -111,7 +116,7 @@ All behaviors are customized through `config.json`:
     "graduation_years": "2019 - 2023",
     "preferred_interview_time": "1:30 PM",
     "dob": "01/01/1998",
-    "resume_headline": "Data Engineer with 3+ years in Python, SQL, Spark & AWS...",
+    "resume_headline": "Data Analyst (3.5 YOE) | SQL, Power BI, Tableau, Python | 30 Days Notice",
     "default_resume_path": ""
   }
 }

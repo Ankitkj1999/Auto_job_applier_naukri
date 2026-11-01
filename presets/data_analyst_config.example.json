@@ -1,0 +1,158 @@
+{
+  "personals": {
+    "full_name": "Data Analyst Candidate",
+    "job_title": "Data Analyst",
+    "highest_qualification": "Bachelor's Degree",
+    "education_stream": "Analytics / Statistics / Computer Applications",
+    "email": "candidate@example.com",
+    "phone": "9876543210",
+    "current_city": "Bengaluru",
+    "target_locations": [
+      "Bengaluru",
+      "Hyderabad",
+      "Pune",
+      "Delhi / NCR",
+      "Mumbai"
+    ],
+    "notice_period_days": 30,
+    "notice_period_months": "1 Month",
+    "current_ctc_lpa": 10,
+    "expected_ctc_lpa": 14,
+    "total_experience_years": 3.0,
+    "current_company": "Current Organization",
+    "worked_companies": [
+      "Previous Tech Firm"
+    ],
+    "class_10_year": "2016",
+    "class_12_year": "2018",
+    "graduation_year": "2022",
+    "graduation_years": "2018 - 2022",
+    "preferred_interview_time": "2:00 PM",
+    "linkedin_url": "https://www.linkedin.com/in/your-profile",
+    "github_url": "https://github.com/your-username",
+    "portfolio_url": "https://your-portfolio.com",
+    "holding_offer": false,
+    "offered_ctc_lpa": 0,
+    "pan_card_number": "ABCDE1234F",
+    "dob": "01/01/1998",
+    "resume_headline": "Data Analyst (3 YOE) | SQL, Power BI, Tableau, Python, Excel | Analytics & Dashboards | 30 Days Notice",
+    "resume_headlines": [
+      "Data Analyst (3 YOE) | SQL, Power BI, Tableau, Python, Excel | Analytics & Dashboards | 30 Days Notice",
+      "Senior Data Analyst | 3 YOE | Advanced SQL, Power BI, DAX, Python | Data Modeling & Insights | 30 Days Notice",
+      "BI & Analytics Specialist | 3 YOE | Tableau, SQL, Statistics, Excel | KPI Dashboards & Reporting | 30 Days Notice",
+      "Lead Data Analyst | 3 YOE | Python, Pandas, SQL, Power BI, BigQuery | Decision Analytics | 30 Days Notice"
+    ],
+    "profile_summary": "Analytical and results-oriented Data Analyst with 3+ years of experience transforming complex datasets into actionable business intelligence, interactive dashboards, and executive reports.\n\nCore Technical Competencies:\n• Business Intelligence & Visualization: Power BI (DAX, Power Query), Tableau, Google Data Studio, Advanced Excel\n• Database & Querying: Advanced SQL (Window functions, CTEs, optimization), PostgreSQL, MySQL, Snowflake, BigQuery\n• Programming & Analytics: Python (Pandas, NumPy, Matplotlib, Seaborn), Exploratory Data Analysis, Statistical Modeling\n• Business Acumen: KPI Design, Stakeholder Reporting, A/B Testing, Cohort Analysis\n\nServing 30 Days Notice Period. Actively seeking challenging Data Analyst / Business Intelligence opportunities.",
+    "default_resume_path": ""
+  },
+  "search": {
+    "search_terms": [
+      "Data Analyst",
+      "Senior Data Analyst",
+      "Business Intelligence Analyst",
+      "BI Analyst",
+      "Power BI Developer",
+      "Tableau Developer",
+      "Analytics Engineer",
+      "Product Data Analyst",
+      "SQL Analyst"
+    ],
+    "freshness_days": 3,
+    "locations": [
+      "Bengaluru",
+      "Hyderabad",
+      "Pune",
+      "Delhi / NCR",
+      "Mumbai"
+    ],
+    "fallback_locations": [
+      "Chennai",
+      "Noida",
+      "Gurgaon"
+    ],
+    "experience": 3,
+    "experience_levels": [
+      3,
+      4
+    ],
+    "min_experience": 1,
+    "max_experience": 5,
+    "max_experience_stretch": 1.5,
+    "max_applications_per_run": 50,
+    "max_pages_per_keyword": 10,
+    "title_mandatory_words": [
+      "data analyst",
+      "analyst",
+      "analytics",
+      "business intelligence",
+      "bi developer",
+      "power bi",
+      "powerbi",
+      "tableau",
+      "sql analyst",
+      "reporting analyst",
+      "mis analyst",
+      "dashboard"
+    ],
+    "title_bad_words": [
+      "Full Stack",
+      "Frontend",
+      "Backend",
+      "Java Developer",
+      "Android",
+      "iOS",
+      "PHP",
+      "Tester",
+      "QA",
+      "SDET",
+      "Manual Tester",
+      "Automation Tester",
+      "DevOps",
+      "Sysadmin",
+      "Intern",
+      "Internship",
+      "Sales",
+      "Marketing",
+      "Telecaller",
+      "Walk-in",
+      "Walkin"
+    ]
+  },
+  "skills_experience": {
+    "sql": 3,
+    "power bi": 3,
+    "tableau": 3,
+    "excel": 4,
+    "advanced excel": 4,
+    "python": 2,
+    "pandas": 2,
+    "statistics": 3,
+    "data analysis": 3,
+    "business intelligence": 3,
+    "reporting": 3,
+    "dashboards": 3,
+    "dax": 3,
+    "data modeling": 3,
+    "mysql": 3,
+    "postgresql": 3
+  },
+  "settings": {
+    "chrome_profile_dir": "~/.naukri-bot-profile",
+    "headless": false,
+    "pause_between_applications_sec": 15,
+    "skip_external_company_sites": true,
+    "max_recommended_cards_per_tab": null,
+    "daily_application_ceiling": 45,
+    "max_hides_per_session": 3,
+    "force_resume_upload": false
+  },
+  "company_priority": {
+    "tier_1_companies": [
+      "Google", "Microsoft", "Amazon", "Meta", "Apple", "Netflix", "Uber",
+      "Boston Consulting Group", "BCG", "McKinsey", "Bain", "Goldman Sachs", "Morgan Stanley"
+    ],
+    "tier_2_companies": [
+      "Accenture", "Deloitte", "PwC", "EY", "KPMG", "Capgemini", "Cognizant", "Infosys", "TCS"
+    ]
+  }
+}

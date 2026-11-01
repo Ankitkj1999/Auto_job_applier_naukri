@@ -107,7 +107,7 @@ def save_recruiter_search_keywords(data: Dict[str, Any], filepath: str = SEARCH_
         logger.warning(f"Could not save search keywords to {filepath}: {e}")
 
 
-def evaluate_headline_quality(headline: str) -> Dict[str, Any]:
+def evaluate_headline_quality(headline: str, config: Optional[dict] = None) -> Dict[str, Any]:
     """
     Evaluates a candidate headline on a 100-point Engaging Candidate Index based on Naukri Resdex SEO:
     1. Length within limits (<= 250 chars) [Pass/Fail]
@@ -139,22 +139,43 @@ def evaluate_headline_quality(headline: str) -> Dict[str, Any]:
     first_70 = text[:70].lower()
 
     # 1. Target Role Title in First 30 chars (Highest Resdex Boolean Search Weight)
-    roles = ["data engineer", "aws data", "platform engineer", "big data", "etl developer"]
-    if any(r in first_30 for r in roles):
+    candidate_role = ""
+    if config:
+        candidate_role = str(config.get("personals", {}).get("job_title", "")).lower().strip()
+
+    roles = [
+        "data engineer", "aws data", "platform engineer", "big data", "etl developer",
+        "data analyst", "business analyst", "bi developer", "analytics engineer",
+        "software engineer", "full stack", "backend", "frontend", "devops",
+        "cloud engineer", "machine learning", "ml engineer", "ai engineer", "data scientist"
+    ]
+    if candidate_role:
+        roles.insert(0, candidate_role)
+
+    has_role = any(r in first_30 for r in roles) or bool(re.search(r'\b(engineer|developer|analyst|architect|scientist|lead|manager|consultant|specialist|programmer)\b', first_30))
+    if has_role:
         score += 20
     else:
-        feedback.append("Front-loading suggestion: Place target role title (e.g. 'Data Engineer') in first 30 chars.")
+        feedback.append("Front-loading suggestion: Place target role title (e.g. 'Data Engineer' or 'Data Analyst') in first 30 chars.")
 
     # 2. Experience Indicator in First 45 chars
-    exp_indicators = ["3.5 yoe", "3+ yoe", "3 yoe", "3.5+ years", "3+ years", "3 years", "3.5 yrs", "3 yrs"]
-    if any(exp in first_45 for exp in exp_indicators):
+    has_exp = bool(re.search(r'\b(\d+(?:\.\d+)?)\s*(?:\+)?\s*(?:yoe|years?|yrs?)\b', first_45))
+    if has_exp:
         score += 15
     else:
         feedback.append("Front-loading suggestion: Place experience (e.g. '3.5 YOE') near the front so recruiters see it on mobile cards.")
 
     # 3. Core High-Demand Tech Keywords in First 70 chars (Before Desktop/Mobile Truncation)
-    key_tech = ["pyspark", "spark", "databricks", "aws", "sql", "python", "snowflake", "redshift", "glue", "kafka"]
-    tech_count_front = sum(1 for t in key_tech if t in first_70)
+    configured_skills = []
+    if config:
+        configured_skills = [k.lower() for k in config.get("personals", {}).get("skills_experience", {}).keys()]
+
+    key_tech = [
+        "pyspark", "spark", "databricks", "aws", "sql", "python", "snowflake", "redshift", "glue", "kafka",
+        "power bi", "powerbi", "tableau", "excel", "azure", "gcp", "airflow", "dbt", "pandas", "java", "scala", "react"
+    ]
+    all_tech = set(key_tech + configured_skills)
+    tech_count_front = sum(1 for t in all_tech if t in first_70)
     if tech_count_front >= 3:
         score += 25
     elif tech_count_front >= 1:
@@ -164,18 +185,23 @@ def evaluate_headline_quality(headline: str) -> Dict[str, Any]:
         feedback.append("No core tech stack visible in first 70 chars. Mobile recruiters won't see your skills in search results!")
 
     # 4. Architecture / Domain Depth
-    arch_terms = ["etl", "elt", "pipeline", "lakehouse", "warehouse", "streaming", "distributed", "big data"]
+    arch_terms = [
+        "etl", "elt", "pipeline", "lakehouse", "warehouse", "streaming", "distributed", "big data",
+        "analytics", "reporting", "dashboard", "visualization", "bi", "business intelligence",
+        "data model", "data modeling", "cloud", "backend", "system design", "architecture"
+    ]
     arch_count = sum(1 for a in arch_terms if a in text.lower())
     if arch_count >= 2:
         score += 20
     elif arch_count == 1:
         score += 12
     else:
-        feedback.append("Consider adding architectural keywords like 'ETL/ELT', 'Lakehouse', or 'Pipelines'.")
+        feedback.append("Consider adding domain keywords like 'Analytics', 'ETL/ELT', 'Reporting', or 'Pipelines'.")
 
     # 5. Conversion Magnet / Notice Period Trigger
-    triggers = ["30 days notice", "15 days notice", "immediate", "serving notice", "1 month notice"]
-    if any(tr in text.lower() for tr in triggers):
+    triggers = ["notice", "immediate", "serving notice", "available to join", "days to join"]
+    has_trigger = any(tr in text.lower() for tr in triggers) or bool(re.search(r'\b\d+\s*days?\s*notice\b', text.lower()))
+    if has_trigger:
         score += 20
     else:
         feedback.append("High-converting trigger missing: Adding '30 Days Notice' attracts recruiters with urgent open positions.")
@@ -190,9 +216,115 @@ def evaluate_headline_quality(headline: str) -> Dict[str, Any]:
     }
 
 
+def generate_dynamic_headlines_for_candidate(config: dict) -> List[str]:
+    """
+    Dynamically generates high-impact, Resdex-optimized headlines for ANY role
+    (Data Analyst, Data Engineer, Software Engineer, Cloud Architect, etc.)
+    using candidate profile details from config.
+    """
+    if not config:
+        return [c["headline"] for c in OPTIMIZED_KEYWORD_CLUSTERS]
+
+    personals = config.get("personals", {})
+    search_cfg = config.get("search", {})
+
+    role = personals.get("job_title")
+    if not role:
+        search_terms = search_cfg.get("search_terms", [])
+        role = search_terms[0] if search_terms else "Software Engineer"
+
+    exp = personals.get("total_experience_years", 3)
+    exp_str = f"{exp} YOE" if isinstance(exp, (int, float)) else str(exp)
+
+    notice_days = personals.get("notice_period_days", 30)
+    notice_str = f"{notice_days} Days Notice" if notice_days else "Immediate Joiner"
+
+    skills_dict = personals.get("skills_experience", {})
+    primary_skills = list(skills_dict.keys()) if skills_dict else []
+    if not primary_skills:
+        primary_skills = personals.get("primary_skills", []) or personals.get("key_skills", [])
+    if not primary_skills:
+        primary_skills = ["Python", "SQL", "Data Analysis", "Cloud"]
+
+    # Deduplicate while preserving case
+    seen = set()
+    uniq_skills = []
+    for s in primary_skills:
+        if s.lower() not in seen:
+            seen.add(s.lower())
+            uniq_skills.append(s)
+
+    s_top4 = ", ".join(uniq_skills[:4])
+    s_top3 = ", ".join(uniq_skills[:3])
+    s_alt4 = ", ".join(uniq_skills[1:5]) if len(uniq_skills) > 4 else s_top4
+
+    # Determine domain specialization based on role
+    role_lower = role.lower()
+    if any(k in role_lower for k in ["analyst", "analytics", "bi", "business intelligence"]):
+        domain1 = "Analytics & Business Intelligence"
+        domain2 = "Data Modeling, Reporting & Insights"
+        domain3 = "Executive Dashboards & Decision Analytics"
+        domain4 = "End-to-End Analytics Solutions"
+    elif any(k in role_lower for k in ["engineer", "etl", "big data", "lakehouse"]):
+        domain1 = "Scalable Pipelines & Architecture"
+        domain2 = "Cloud Data Platforms & Distributed Systems"
+        domain3 = "ETL/ELT Architecture & Data Lakehouse"
+        domain4 = "End-to-End Enterprise Data Solutions"
+    else:
+        domain1 = "Scalable Systems & Architecture"
+        domain2 = "Full-Lifecycle Software Engineering"
+        domain3 = "Cloud Architecture & High-Performance Solutions"
+        domain4 = "End-to-End Product Engineering"
+
+    candidates = [
+        f"{role} ({exp_str}) | {s_top4} | {domain1} | {notice_str}",
+        f"Senior {role} | {exp_str} | {s_top3} | {domain2} | {notice_str}",
+        f"{role} | {exp_str} | {s_alt4} | {domain3} | {notice_str}",
+        f"Lead {role} | {exp_str} | {s_top4} | {domain4} | {notice_str}",
+    ]
+
+    # Guarantee all items fit <= MAX_HEADLINE_LENGTH
+    return [c[:MAX_HEADLINE_LENGTH] for c in candidates if c.strip()]
+
+
+def generate_dynamic_profile_summary(config: Optional[dict] = None) -> str:
+    """
+    Generates a structured, high-density ATS profile summary tailored to the candidate's
+    configured role, experience, notice period, and top technical competencies.
+    """
+    if not config:
+        return OPTIMIZED_PROFILE_SUMMARY
+
+    personals = config.get("personals", {})
+    if personals.get("profile_summary"):
+        return personals["profile_summary"].strip()
+
+    role = personals.get("job_title") or "Technology Professional"
+    exp = personals.get("total_experience_years", "3+")
+    notice = personals.get("notice_period_days", 30)
+    skills = personals.get("skills_experience", {})
+
+    top_skills_list = list(skills.keys()) if skills else ["Python", "SQL", "Cloud Platforms"]
+    top_skills_str = ", ".join(top_skills_list[:6])
+
+    summary_lines = [
+        f"Results-driven {role} with {exp}+ years of experience delivering high-impact solutions, "
+        f"optimizing workflows, and building robust data/software platforms.",
+        "",
+        "Core Technical Competencies:",
+        f"• Key Skills & Technologies: {top_skills_str}",
+        "• Problem Solving & Optimization: Analytical thinking, performance tuning, robust system design",
+        "• Collaboration & Delivery: Agile/Scrum delivery, stakeholder management, cross-functional engineering",
+        "",
+        f"Serving {notice} Days Notice Period. Actively seeking challenging {role} opportunities."
+    ]
+    return "\n".join(summary_lines)
+
+
 def get_curated_headlines(config: Optional[dict] = None) -> List[str]:
     """
-    Extracts candidate headline pool from config or returns default high-impact clusters.
+    Extracts candidate headline pool from config or dynamically generates
+    role-tailored headlines (Data Analyst, Data Engineer, Software Engineer, etc.).
     Ensures all returned headlines are strictly within the 250 character limit.
     """
     if config:
@@ -202,6 +334,18 @@ def get_curated_headlines(config: Optional[dict] = None) -> List[str]:
             cleaned = [h.strip() for h in configured if h and h.strip() and len(h.strip()) <= MAX_HEADLINE_LENGTH]
             if cleaned:
                 return cleaned
+
+        single_headline = personals.get("resume_headline")
+        if single_headline and isinstance(single_headline, str) and single_headline.strip():
+            dynamic_variants = generate_dynamic_headlines_for_candidate(config)
+            cleaned_single = single_headline.strip()[:MAX_HEADLINE_LENGTH]
+            combined = [cleaned_single] + [h for h in dynamic_variants if h != cleaned_single]
+            return combined
+
+        if personals.get("job_title") or personals.get("skills_experience"):
+            dynamic_variants = generate_dynamic_headlines_for_candidate(config)
+            if dynamic_variants:
+                return dynamic_variants
 
     return [c["headline"] for c in OPTIMIZED_KEYWORD_CLUSTERS]
 

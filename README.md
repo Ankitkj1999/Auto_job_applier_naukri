@@ -78,13 +78,13 @@ You can run specific routines directly from the CLI or shell script:
 
 | Command | Action |
 | :--- | :--- |
+| `./start.sh` or `python main.py` | Interactive menu (default: 1 - Full Automation) |
+| `./start.sh all` or `python main.py all` | **Full Automation** [Default]: Booster + Native Neo Agent + Search Apply |
 | `./start.sh quick` or `python main.py quick` | **Quick Profile Boost** (~30s): Rotates headline keywords & touches freshness |
-| `./start.sh boost` or `python main.py boost` | Full Profile Booster: Resume sync, headline rotation, notifications, recruiter actions |
-| `./start.sh apply` or `python main.py apply` | Searches target keywords and auto-applies to matching jobs |
-| `./start.sh agent` or `python main.py agent` | **Native Neo Job Agent**: Safe in-browser API automation for Naukri's AI Job Agent |
-| `./start.sh all` or `python main.py` | Full automation (Profile Booster + Native Agent + Search Apply) |
-| `./start.sh tracker` or `python main.py tracker` | Views and syncs the External Priority Jobs checklist |
-| `./start.sh insights` or `python main.py insights` | Builds/refreshes the self-contained `insights.html` dashboard |
+| `./start.sh boost` or `python main.py boost` | **Full Profile Booster**: Resume sync, headline rotation, recruiter notifications |
+| `./start.sh apply` or `python main.py apply` | **Auto-Apply to Jobs**: Native Neo Agent + Search & Apply |
+| `./start.sh agent` or `python main.py agent` | Dedicated AI Job Agent Auto-Apply |
+| `./start.sh insights` or `python main.py insights` | Builds/refreshes the self-contained `insights.html` dashboard & syncs tracker |
 
 ---
 

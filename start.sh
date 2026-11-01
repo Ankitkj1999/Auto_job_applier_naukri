@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # One-click launcher for Naukri Auto Applier & Profile Booster
-# Usage: ./start.sh [boost|apply|all|agent|tracker|insights]
+# Usage: ./start.sh [all|quick|boost|apply|agent|insights|tracker]
 #
 
 set -e

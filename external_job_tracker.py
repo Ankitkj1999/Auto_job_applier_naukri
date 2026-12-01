@@ -371,7 +371,7 @@ def update_external_jobs_markdown(
         logger.warning(f"Could not update {target_md}: {e}")
 
 
-def backfill_external_jobs_from_applied_csv(config: dict = None, applied_csv: str = None, target_csv: str = None) -> int:
+def backfill_external_jobs_from_applied_csv(config: dict = None, applied_csv: str = None, target_csv: str = None, md_path: str = None) -> int:
     """
     Reads previously skipped external jobs from applied_jobs.csv and backfills them into external_jobs.csv.
     Ensures existing users immediately get their past skipped top companies prioritized.
@@ -455,7 +455,7 @@ def backfill_external_jobs_from_applied_csv(config: dict = None, applied_csv: st
                 backfilled_count += 1
 
         if backfilled_count > 0:
-            update_external_jobs_markdown(config, csv_path=dest_csv)
+            update_external_jobs_markdown(config, csv_path=dest_csv, md_path=md_path)
             logger.info(f"Backfilled {backfilled_count} external jobs into {dest_csv}")
 
     except Exception as e:

@@ -125,72 +125,231 @@ def select_next_resume_headline(current_headline: str, config: dict) -> str:
 
 
 
-def handle_nvite_application(driver: WebDriver, config: dict = None) -> bool:
+NVITE_INBOX_URL = "https://www.naukri.com/mnjuser/inbox"
+
+
+def is_nvite_notification(text: str, href: str = "") -> bool:
+    """Returns True if a notification item's text or link indicates a recruiter Job NVite."""
+    t_low = (text or "").lower()
+    h_low = (href or "").lower()
+    nvite_phrases = [
+        "invited you",
+        "job nvite",
+        "nvite",
+        "hiring drive",
+        "invitation to apply",
+        "invited to apply",
+        "recruiter invited",
+        "considers you a good fit",
+        "good fit for",
+        "recruiter reached out",
+        "invitation from",
+        "apply to this invite",
+    ]
+    if any(w in t_low for w in nvite_phrases):
+        return True
+    if any(u in h_low for u in ["/mnjuser/inbox", "nvite"]):
+        return True
+    return False
+
+
+def _is_nvite_title_eligible(title: str, config: dict = None) -> bool:
     """
-    Evaluates and applies to a Job NVite (Recruiter Invitation to Apply)
-    when opened from the notification drawer or invite link.
+    Checks whether a recruiter invite matches the candidate's target Data Engineering
+    domain (title filter only; experience/location caps are bypassed for invites).
     """
+    if not config or not title or title == "Recruiter Invited Role":
+        return True
+    search_cfg = config.get("search", {})
+    bad_words = search_cfg.get("title_bad_words", [])
+    mandatory_words = search_cfg.get("title_mandatory_words", [])
+    if not bad_words and not mandatory_words:
+        return True
+    return is_title_relevant(title, bad_words, mandatory_words)
+
+
+def _make_nvite_dedup_id(job_id: str, title: str, company: str) -> str:
+    """Returns job_id when present, or a deterministic per-invite slug (never a shared 'nvite')."""
+    if job_id and job_id.lower() != "nvite":
+        return job_id
+    if title and title != "Recruiter Invited Role":
+        slug = re.sub(r'[^a-z0-9]+', '_', f"{title}_{company}".lower()).strip('_')
+        if slug:
+            return f"nvite_{slug[:64]}"
+    return ""
+
+
+def _find_nvite_action_button(root, is_driver: bool = True):
+    """
+    Finds an Apply / Interested / Accept button on a Job NVite page or card,
+    strictly ignoring Save / Bookmark / Share / Decline / Ignore buttons.
+    """
+    if is_driver:
+        btn = find_naukri_apply_button(root)
+        if btn:
+            return btn
+
     try:
-        current_url = getattr(driver, "current_url", "") or ""
-        time.sleep(2)
+        invite_btns = root.find_elements(
+            By.XPATH,
+            ".//button[contains(translate(., 'INTERESTED', 'interested'), 'interested')] | "
+            ".//button[contains(translate(., 'APPLY', 'apply'), 'apply')] | "
+            ".//button[contains(translate(., 'ACCEPT', 'accept'), 'accept')] | "
+            ".//a[contains(translate(., 'APPLY', 'apply'), 'apply') and contains(@class, 'apply')] | "
+            ".//a[contains(translate(., 'INTERESTED', 'interested'), 'interested')]"
+        ) if not is_driver else root.find_elements(
+            By.XPATH,
+            "//button[contains(translate(., 'INTERESTED', 'interested'), 'interested')] | "
+            "//button[contains(translate(., 'APPLY', 'apply'), 'apply')] | "
+            "//button[contains(translate(., 'ACCEPT', 'accept'), 'accept')] | "
+            "//a[contains(translate(., 'APPLY', 'apply'), 'apply') and contains(@class, 'apply')] | "
+            "//a[contains(translate(., 'INTERESTED', 'interested'), 'interested')]"
+        )
+        for b in invite_btns:
+            try:
+                if not b.is_displayed():
+                    continue
+                b_txt = (b.text or "").strip().lower()
+                b_cls = (b.get_attribute("class") or "").lower()
+                combined = f"{b_txt} {b_cls}"
+                if any(bad in combined for bad in [
+                    "save", "saved", "bookmark", "share", "not interested",
+                    "decline", "ignore", "reject", "delete", "unsubscribe"
+                ]):
+                    continue
+                return b
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return None
 
-        # Scrape job title and company if available
-        title = "Recruiter Invited Role"
-        company = "Unknown Company"
-        job_id = ""
 
+def _scrape_nvite_detail_metadata(driver: WebDriver, title: str = "Recruiter Invited Role", company: str = "Unknown Company", job_id: str = "", job_loc: str = "NVite") -> tuple[str, str, str, str]:
+    """Scrapes job title, company, job_id, and experience from an opened job/invite detail view."""
+    current_url = getattr(driver, "current_url", "") or ""
+    exp_str = ""
+
+    if not title or title == "Recruiter Invited Role":
         title_elems = driver.find_elements(
             By.XPATH,
-            "//h1[contains(@class, 'title') or contains(@class, 'jd-header-title')] | //*[contains(@class, 'styles_jd-header-title')] | //h1"
+            "//h1[contains(@class, 'title') or contains(@class, 'jd-header-title')] | "
+            "//*[contains(@class, 'styles_jd-header-title')] | //h1"
         )
-        if title_elems:
-            title = title_elems[0].text.strip()
+        for te in title_elems:
+            t_txt = (te.text or "").strip()
+            if t_txt and len(t_txt) <= 140 and t_txt.lower() not in ["inbox", "recruiter messages", "notifications", "nvite"]:
+                title = t_txt
+                break
 
+    if not company or company == "Unknown Company":
         comp_elems = driver.find_elements(
             By.XPATH,
-            "//div[contains(@class, 'company-name') or contains(@class, 'styles_company-name')] | //*[contains(@class, 'jd-header-comp-name')]//a | //a[contains(@class, 'comp-name')]"
+            "//div[contains(@class, 'company-name') or contains(@class, 'styles_company-name')] | "
+            "//*[contains(@class, 'jd-header-comp-name')]//a | //a[contains(@class, 'comp-name')]"
         )
-        if comp_elems:
-            company = comp_elems[0].text.strip().split("\n")[0]
+        for ce in comp_elems:
+            c_txt = (ce.text or "").strip().split("\n")[0]
+            if c_txt:
+                company = c_txt
+                break
 
+    if not job_id:
         id_match = re.search(r'-(\d{10,14})(?:\?|$)', current_url)
         if id_match:
             job_id = id_match.group(1)
 
-        applied_set = load_applied_job_ids()
-        if job_id and job_id in applied_set:
-            logger.info(f"    [Skip] Already applied to NVite job '{title}' at '{company}' (ID: {job_id}).")
+    try:
+        exp_elems = driver.find_elements(
+            By.XPATH,
+            "//div[contains(@class, 'styles_jexp')]//span | //div[contains(@class, 'experience')]//span | //span[contains(@class, 'exp')]"
+        )
+        for ee in exp_elems:
+            et = (ee.text or "").strip()
+            if et and any(w in et.lower() for w in ["yr", "year"]):
+                exp_str = et
+                break
+    except Exception:
+        pass
+
+    return title, company, job_id, exp_str
+
+
+def _apply_to_opened_nvite_page(
+    driver: WebDriver,
+    config: dict = None,
+    title: str = "Recruiter Invited Role",
+    company: str = "Unknown Company",
+    job_id: str = "",
+    job_loc: str = "NVite",
+    applied_set: set = None,
+    applied_in_run: list = None,
+) -> bool:
+    """
+    Evaluates and applies to an already-opened Job NVite / job detail page.
+    Enforces Data Engineering title relevance while bypassing normal experience limits.
+    """
+    try:
+        current_url = getattr(driver, "current_url", "") or ""
+        title, company, job_id, exp_str = _scrape_nvite_detail_metadata(
+            driver, title=title, company=company, job_id=job_id, job_loc=job_loc
+        )
+
+        if applied_set is None:
+            applied_set = load_applied_job_ids()
+
+        dedup_id = _make_nvite_dedup_id(job_id, title, company)
+        if (job_id and job_id in applied_set) or (dedup_id and dedup_id in applied_set):
+            logger.info(f"    [Skip] Already applied to NVite job '{title}' at '{company}' (ID: {job_id or dedup_id}).")
             return False
 
-        apply_btn = find_naukri_apply_button(driver)
-        if not apply_btn:
-            # Check for alternative invite acceptance buttons
-            invite_btns = driver.find_elements(
-                By.XPATH,
-                "//button[contains(translate(., 'INTERESTED', 'interested'), 'interested')] | "
-                "//button[contains(translate(., 'APPLY', 'apply'), 'apply')] | "
-                "//button[contains(translate(., 'ACCEPT', 'accept'), 'accept')] | "
-                "//a[contains(translate(., 'APPLY', 'apply'), 'apply') and contains(@class, 'apply')]"
-            )
-            visible_btns = [b for b in invite_btns if b.is_displayed()]
-            if visible_btns:
-                apply_btn = visible_btns[0]
+        if not _is_nvite_title_eligible(title, config):
+            logger.info(f"    [NVite Skip - Non-DE Role] \"{title}\" at \"{company}\" does not match Data Engineering title filter.")
+            return False
 
+        if exp_str:
+            logger.info(f"    [NVite Experience Exception] Applying to \"{title}\" at \"{company}\" despite experience range [{exp_str}].")
+
+        apply_btn = _find_nvite_action_button(driver, is_driver=True)
         if not apply_btn:
             logger.info(f"    No apply/accept button found on NVite page ({current_url[:65]}).")
             return False
 
         btn_text = (apply_btn.text or "").strip().lower()
+        if "company site" in btn_text:
+            logger.info(f"    [NVite External] External application for '{title}' at '{company}'")
+            ext_url = resolve_external_url(driver, apply_btn, default_url=current_url)
+            record_external_job(
+                config=config or {},
+                job_id=dedup_id or job_id,
+                title=title,
+                company=company,
+                location=job_loc or "NVite",
+                experience=exp_str or "",
+                external_url=ext_url,
+                naukri_url=current_url,
+                status="Pending",
+            )
+            skip_external = (config or {}).get("settings", {}).get("skip_external_company_sites", True)
+            status_str = "External Skipped" if skip_external else "External Link"
+            record_applied_job(dedup_id or "nvite", title, company, job_loc or "NVite", current_url, status=status_str)
+            if dedup_id:
+                applied_set.add(dedup_id)
+            return False
+
         if "already applied" in btn_text or btn_text == "applied":
             logger.info(f"    Already applied to NVite: {title} at {company}")
-            if job_id:
-                applied_set.add(job_id)
+            if dedup_id:
+                applied_set.add(dedup_id)
             return False
 
         logger.info(f"    -> Clicking '{apply_btn.text}' on NVite for \"{title}\" at \"{company}\"...")
         driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", apply_btn)
         time.sleep(0.5)
-        driver.execute_script("arguments[0].click();", apply_btn)
+        try:
+            apply_btn.click()
+        except Exception:
+            driver.execute_script("arguments[0].click();", apply_btn)
         time.sleep(2.5)
 
         has_err, _ = check_apply_error(driver)
@@ -206,11 +365,393 @@ def handle_nvite_application(driver: WebDriver, config: dict = None) -> bool:
             applied_success = handle_naukri_chatbot_drawer(driver, config or {}, job_title=title, company=company)
 
         if applied_success:
-            record_applied_job(job_id or "nvite", title, company, "NVite", current_url, status="Applied (NVite)")
+            rec_id = dedup_id or job_id or "nvite"
+            record_applied_job(rec_id, title, company, job_loc or "NVite", current_url, status="Applied (NVite)")
+            if dedup_id:
+                applied_set.add(dedup_id)
             if job_id:
                 applied_set.add(job_id)
+            if applied_in_run is not None:
+                applied_in_run.append({
+                    "title": title,
+                    "company": company,
+                    "location": job_loc or "NVite",
+                    "url": current_url,
+                })
             logger.info(f"  ★ SUCCESS: Applied to Recruiter NVite: \"{title}\" at \"{company}\"!")
             return True
+
+    except Exception as e:
+        logger.warning(f"Error handling NVite application: {e}")
+
+    return False
+
+
+def _find_nvite_inbox_cards(driver: WebDriver) -> list:
+    """Locates recruiter invite / NVite cards on Naukri's /mnjuser/inbox page."""
+    card_xpaths = [
+        "//article[contains(@class, 'jobTuple')]",
+        "//div[contains(@class, 'srp-jobtuple-wrapper') or contains(@class, 'cust-job-tuple')]",
+        "//div[contains(@class, 'nvite-card') or contains(@class, 'invite-card') or contains(@class, 'inbox-tuple') or contains(@class, 'mail-tuple') or contains(@class, 'msg-tuple')]",
+        "//div[contains(@class, 'tuple') and (.//a[contains(@href, 'job-listings')] or .//button)]",
+        "//li[(.//a[contains(@href, 'job-listings')] or .//button[contains(translate(., 'APPLYINTERESTED', 'applyinterested'), 'apply') or contains(translate(., 'APPLYINTERESTED', 'applyinterested'), 'interested')]) and not(ancestor::header) and not(ancestor::nav)]",
+    ]
+    seen = set()
+    cards = []
+    for xp in card_xpaths:
+        try:
+            elems = driver.find_elements(By.XPATH, xp)
+            for el in elems:
+                try:
+                    if not el.is_displayed():
+                        continue
+                    el_id = getattr(el, "id", None) or id(el)
+                    if el_id in seen:
+                        continue
+                    txt = (el.text or "").strip()
+                    if txt and len(txt) < 2000:
+                        seen.add(el_id)
+                        cards.append(el)
+                except Exception:
+                    continue
+            if cards:
+                return cards
+        except Exception:
+            continue
+    return cards
+
+
+def _extract_nvite_card_info(card) -> dict:
+    """Extracts title, company, experience, location, job_id, and job_url from an inbox invite card."""
+    title = ""
+    company = ""
+    exp_str = ""
+    job_loc = ""
+    job_id = card.get_attribute("data-job-id") or ""
+    job_url = ""
+
+    try:
+        links = card.find_elements(By.XPATH, ".//a[contains(@href, 'job-listings')]")
+        if links:
+            job_url = links[0].get_attribute("href") or ""
+            if not title:
+                title = (links[0].text or "").strip()
+    except Exception:
+        pass
+
+    if not title:
+        for xp in [
+            ".//a[contains(@class, 'title')]",
+            ".//*[contains(@class, 'jobTitle') or contains(@class, 'title') or contains(@class, 'designation') or contains(@class, 'subject')]",
+            ".//h2",
+            ".//h3",
+        ]:
+            try:
+                elems = card.find_elements(By.XPATH, xp)
+                for el in elems:
+                    t = (el.text or "").strip().split("\n")[0]
+                    if t and len(t) > 2:
+                        title = t
+                        if not job_url:
+                            href = el.get_attribute("href") or ""
+                            if href:
+                                job_url = href
+                        break
+                if title:
+                    break
+            except Exception:
+                continue
+
+    for xp in [
+        ".//*[contains(@class, 'comp-name') or contains(@class, 'company') or contains(@class, 'subTitle')]",
+    ]:
+        try:
+            elems = card.find_elements(By.XPATH, xp)
+            for el in elems:
+                c = (el.text or "").strip().split("\n")[0]
+                if c and c.lower() != title.lower():
+                    company = c
+                    break
+            if company:
+                break
+        except Exception:
+            continue
+
+    card_text = (card.text or "").strip()
+    lines = [ln.strip() for ln in card_text.splitlines() if ln.strip()]
+    if not title and lines:
+        title = lines[0]
+
+    for ln in lines:
+        ln_low = ln.lower()
+        if not exp_str and (re.search(r'\b\d+\s*(?:-|to)\s*\d+\s*(?:yrs?|years?)\b', ln_low) or re.search(r'\b\d+\+\s*(?:yrs?|years?)\b', ln_low)):
+            exp_str = ln
+            break
+
+    try:
+        loc_elems = card.find_elements(By.XPATH, ".//span[contains(@class, 'loc') or contains(@class, 'location')]")
+        for le in loc_elems:
+            lt = (le.text or "").strip()
+            if lt and lt.lower() != company.lower() and not any(w in lt.lower() for w in ["yr", "year", "lpa", "lac", "lakh", "disclosed"]):
+                job_loc = lt
+                break
+    except Exception:
+        pass
+
+    if not job_id and job_url:
+        m = re.search(r'-(\d{10,14})(?:\?|$)', job_url)
+        if m:
+            job_id = m.group(1)
+
+    return {
+        "title": title or "Recruiter Invited Role",
+        "company": company or "Unknown Company",
+        "exp_str": exp_str,
+        "job_loc": job_loc or "NVite",
+        "job_id": job_id,
+        "job_url": job_url,
+        "card_text": card_text,
+    }
+
+
+def process_nvite_inbox(
+    driver: WebDriver,
+    config: dict = None,
+    applied_in_run: list = None,
+    navigate: bool = True,
+    max_cards: int = 25,
+) -> int:
+    """
+    Scans Naukri's Recruiter Inbox / Job NVites (https://www.naukri.com/mnjuser/inbox),
+    filters invites by Data Engineering title relevance ONLY (bypassing normal experience
+    and location caps because a recruiter explicitly invited the candidate), and applies.
+    Returns the count of newly applied NVites.
+    """
+    logger.info("--------------------------------------------------")
+    logger.info("  [NVite] Recruiter Inbox & Invitations Scanner   ")
+    logger.info("--------------------------------------------------")
+    applied_count = 0
+
+    try:
+        if navigate:
+            driver.get(NVITE_INBOX_URL)
+            time.sleep(3.5)
+            try:
+                driver.execute_script("window.scrollBy(0, 350);")
+                time.sleep(1.0)
+                driver.execute_script("window.scrollTo(0, 0);")
+            except Exception:
+                pass
+
+        applied_set = load_applied_job_ids()
+        cards = _find_nvite_inbox_cards(driver)
+
+        if not cards:
+            logger.info("  No multi-card invite list found on inbox page; checking for single invite view...")
+            if _apply_to_opened_nvite_page(driver, config=config, applied_set=applied_set, applied_in_run=applied_in_run):
+                return 1
+            return 0
+
+        total_cards = min(len(cards), max_cards)
+        logger.info(f"  Found {len(cards)} recruiter invite card(s) in Inbox (evaluating up to {total_cards})...")
+        original_window = getattr(driver, "current_window_handle", "main")
+        pause_sec = (config or {}).get("settings", {}).get("pause_between_applications_sec", 4)
+
+        for idx in range(total_cards):
+            try:
+                current_cards = _find_nvite_inbox_cards(driver)
+                if idx >= len(current_cards):
+                    break
+                card = current_cards[idx]
+                info = _extract_nvite_card_info(card)
+                title = info["title"]
+                company = info["company"]
+                job_id = info["job_id"]
+                job_url = info["job_url"]
+                job_loc = info["job_loc"]
+                exp_str = info["exp_str"]
+                card_text_low = info["card_text"].lower()
+
+                dedup_id = _make_nvite_dedup_id(job_id, title, company)
+                if (
+                    (job_id and job_id in applied_set)
+                    or (job_url and job_url in applied_set)
+                    or (dedup_id and dedup_id in applied_set)
+                    or "already applied" in card_text_low
+                    or re.search(r'\bapplied\b', card_text_low)
+                ):
+                    logger.info(f"  [NVite Skip] Already applied: \"{title}\" at \"{company}\"")
+                    continue
+
+                if not _is_nvite_title_eligible(title, config):
+                    logger.info(f"  [NVite Skip - Non-DE Role] \"{title}\" at \"{company}\" [{exp_str or 'N/A'}]")
+                    continue
+
+                exp_note = f" [Exp Exception: {exp_str}]" if exp_str else ""
+                logger.info(f"  ★ [NVite Match] \"{title}\" at \"{company}\" ({job_loc}){exp_note}")
+
+                # Path A: Card links directly to a /job-listings-... page -> open in new tab
+                if job_url and "job-listings" in job_url.lower():
+                    windows_before = set(getattr(driver, "window_handles", [original_window]))
+                    driver.execute_script("window.open(arguments[0], '_blank');", job_url)
+                    time.sleep(2.5)
+                    new_windows = [h for h in getattr(driver, "window_handles", [original_window]) if h not in windows_before]
+                    if new_windows and hasattr(driver, "switch_to"):
+                        driver.switch_to.window(new_windows[-1])
+                        time.sleep(2.0)
+                        try:
+                            if _apply_to_opened_nvite_page(
+                                driver,
+                                config=config,
+                                title=title,
+                                company=company,
+                                job_id=job_id,
+                                job_loc=job_loc,
+                                applied_set=applied_set,
+                                applied_in_run=applied_in_run,
+                            ):
+                                applied_count += 1
+                                time.sleep(max(4.0, min(10.0, float(pause_sec))))
+                        finally:
+                            try:
+                                if getattr(driver, "current_window_handle", "") != original_window:
+                                    driver.close()
+                                driver.switch_to.window(original_window)
+                            except Exception:
+                                pass
+                    continue
+
+                # Path B: Action button directly inside card, or click card to open detail pane / new tab
+                windows_before = set(getattr(driver, "window_handles", [original_window]))
+                card_btn = _find_nvite_action_button(card, is_driver=False)
+                if card_btn:
+                    driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", card_btn)
+                    time.sleep(0.4)
+                    try:
+                        card_btn.click()
+                    except Exception:
+                        driver.execute_script("arguments[0].click();", card_btn)
+                    time.sleep(2.5)
+
+                    new_windows = [h for h in getattr(driver, "window_handles", [original_window]) if h not in windows_before]
+                    if new_windows and hasattr(driver, "switch_to"):
+                        driver.switch_to.window(new_windows[-1])
+                        time.sleep(2.0)
+                        try:
+                            if _apply_to_opened_nvite_page(
+                                driver,
+                                config=config,
+                                title=title,
+                                company=company,
+                                job_id=job_id,
+                                job_loc=job_loc,
+                                applied_set=applied_set,
+                                applied_in_run=applied_in_run,
+                            ):
+                                applied_count += 1
+                        finally:
+                            try:
+                                if getattr(driver, "current_window_handle", "") != original_window:
+                                    driver.close()
+                                driver.switch_to.window(original_window)
+                            except Exception:
+                                pass
+                    else:
+                        has_err, _ = check_apply_error(driver)
+                        if not has_err:
+                            ok = check_apply_success(driver, apply_btn=card_btn) or handle_naukri_chatbot_drawer(
+                                driver, config or {}, job_title=title, company=company
+                            )
+                            if ok:
+                                curr_u = getattr(driver, "current_url", "") or NVITE_INBOX_URL
+                                rec_id = dedup_id or job_id or "nvite"
+                                record_applied_job(rec_id, title, company, job_loc, curr_u, status="Applied (NVite)")
+                                if dedup_id:
+                                    applied_set.add(dedup_id)
+                                if applied_in_run is not None:
+                                    applied_in_run.append({
+                                        "title": title,
+                                        "company": company,
+                                        "location": job_loc,
+                                        "url": curr_u,
+                                    })
+                                applied_count += 1
+                                logger.info(f"  ★ SUCCESS: Applied to Recruiter NVite: \"{title}\" at \"{company}\"!")
+                else:
+                    # Click card to load detail pane or open job tab
+                    driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", card)
+                    time.sleep(0.4)
+                    try:
+                        card.click()
+                    except Exception:
+                        driver.execute_script("arguments[0].click();", card)
+                    time.sleep(2.5)
+
+                    new_windows = [h for h in getattr(driver, "window_handles", [original_window]) if h not in windows_before]
+                    if new_windows and hasattr(driver, "switch_to"):
+                        driver.switch_to.window(new_windows[-1])
+                        time.sleep(2.0)
+                        try:
+                            if _apply_to_opened_nvite_page(
+                                driver,
+                                config=config,
+                                title=title,
+                                company=company,
+                                job_id=job_id,
+                                job_loc=job_loc,
+                                applied_set=applied_set,
+                                applied_in_run=applied_in_run,
+                            ):
+                                applied_count += 1
+                        finally:
+                            try:
+                                if getattr(driver, "current_window_handle", "") != original_window:
+                                    driver.close()
+                                driver.switch_to.window(original_window)
+                            except Exception:
+                                pass
+                    else:
+                        if _apply_to_opened_nvite_page(
+                            driver,
+                            config=config,
+                            title=title,
+                            company=company,
+                            job_id=job_id,
+                            job_loc=job_loc,
+                            applied_set=applied_set,
+                            applied_in_run=applied_in_run,
+                        ):
+                            applied_count += 1
+                        if NVITE_INBOX_URL not in (getattr(driver, "current_url", "") or ""):
+                            driver.get(NVITE_INBOX_URL)
+                            time.sleep(2.5)
+            except Exception as card_err:
+                logger.debug(f"NVite card {idx+1} processing error: {card_err}")
+
+        logger.info(f"✓ Completed Recruiter Inbox (NVite) scan: applied to {applied_count} Data Engineering invite(s).")
+
+    except Exception as e:
+        logger.warning(f"Error scanning NVite inbox: {e}")
+
+    return applied_count
+
+
+def handle_nvite_application(driver: WebDriver, config: dict = None) -> bool:
+    """
+    Evaluates and applies to a Job NVite (Recruiter Invitation to Apply)
+    when opened from the notification drawer or invite link.
+    Handles both single-job NVite pages and multi-card /mnjuser/inbox views.
+    """
+    try:
+        current_url = getattr(driver, "current_url", "") or ""
+        time.sleep(2)
+
+        if "/mnjuser/inbox" in current_url.lower():
+            cards = _find_nvite_inbox_cards(driver)
+            if cards:
+                return process_nvite_inbox(driver, config=config, navigate=False) > 0
+
+        return _apply_to_opened_nvite_page(driver, config=config)
 
     except Exception as e:
         logger.warning(f"Error handling NVite application: {e}")
@@ -295,14 +836,19 @@ def engage_header_notifications(driver: WebDriver, config: dict = None, max_taps
 
                     classes = it.get_attribute("class") or ""
                     is_unread = "unread" in classes
-                    text_snippet = it.text.replace("\n", " | ").strip()[:80]
+                    full_text = (it.text or "").replace("\n", " | ").strip()
+                    text_snippet = full_text[:80]
                     unread_tag = " [NEW]" if is_unread else ""
 
-                    t_low = text_snippet.lower()
-                    is_nvite = any(w in t_low for w in [
-                        "invited you", "job nvite", "nvite", "hiring drive",
-                        "invitation to apply", "invited to apply", "recruiter invited"
-                    ])
+                    notif_href = ""
+                    try:
+                        anchors_in_item = it.find_elements(By.XPATH, ".//a")
+                        if anchors_in_item:
+                            notif_href = anchors_in_item[0].get_attribute("href") or ""
+                    except Exception:
+                        pass
+
+                    is_nvite = is_nvite_notification(full_text, notif_href)
 
                     if is_nvite:
                         nvite_tag = " 🌟 [JOB NVITE]"
@@ -580,12 +1126,42 @@ def optimize_and_apply_recommended_jobs(
                     sal_str = ""
                     job_loc = ""
                     salary_indicators = ["lakh", "lac", "lacs", "pa", "p.a.", "disclosed", "₹", "cr", "crore", "per annum", "inr"]
+                    company_low = (company or "").strip().lower()
+                    title_low = (title or "").strip().lower()
+
+                    def _is_valid_loc_text(txt: str, cls: str = "") -> bool:
+                        t_l = (txt or "").strip().lower()
+                        c_l = (cls or "").lower()
+                        if not t_l:
+                            return False
+                        if t_l in (company_low, title_low):
+                            return False
+                        if any(bad in c_l for bad in ["comp", "subtitle", "title", "rating", "review"]):
+                            return False
+                        if re.match(r'^\d+(\.\d+)?$', t_l) or "review" in t_l:
+                            return False
+                        if any(w in t_l for w in ["yr", "year", "fresher"]) or re.search(r'\b\d+\s*-\s*\d+\s*(?:yrs?|years?)\b', t_l):
+                            return False
+                        if any(c in t_l for c in salary_indicators) or re.search(r'\b(?:\d+\s*-\s*\d+|\d+)\s*(?:lacs?|lakhs?|cr)\b', t_l):
+                            return False
+                        return True
+
+                    # Prefer explicit location spans first
+                    loc_spans = card.find_elements(By.XPATH, ".//span[contains(@class, 'loc') or contains(@class, 'location')]")
+                    for ls in loc_spans:
+                        txt = (ls.text or "").strip()
+                        ls_cls = ls.get_attribute("class") or ""
+                        if _is_valid_loc_text(txt, ls_cls):
+                            job_loc = txt
+                            break
+
                     detail_spans = card.find_elements(By.XPATH, ".//span[contains(@class, 'ellipsis') and contains(@class, 'valignM')]")
                     for s in detail_spans:
-                        t = s.text.strip()
+                        t = (s.text or "").strip()
                         if not t:
                             continue
                         t_low = t.lower()
+                        s_cls = s.get_attribute("class") or ""
                         if any(w in t_low for w in ["yr", "year", "fresher"]) or re.search(r'\b\d+\s*-\s*\d+\s*(?:yrs?|years?)\b', t_low):
                             if not exp_str:
                                 exp_str = t
@@ -593,17 +1169,8 @@ def optimize_and_apply_recommended_jobs(
                             if not sal_str:
                                 sal_str = t
                         else:
-                            if not job_loc:
+                            if not job_loc and _is_valid_loc_text(t, s_cls):
                                 job_loc = t
-
-                    # Fallback for location if still missing
-                    if not job_loc:
-                        loc_spans = card.find_elements(By.XPATH, ".//span[contains(@class, 'loc') or contains(@class, 'location')]")
-                        for ls in loc_spans:
-                            txt = ls.text.strip()
-                            if txt and not any(c in txt.lower() for c in salary_indicators) and "yr" not in txt.lower():
-                                job_loc = txt
-                                break
 
                     # Check duplicate
                     if job_id and job_id in applied_set:
@@ -1210,12 +1777,41 @@ def update_resume_headline(driver: WebDriver, config: dict) -> bool:
     """
     try:
         logger.info("Updating Resume Headline to refresh candidate activity & keyword placement...")
+        # Scroll resume headline container into view to trigger lazy rendering on modern Naukri profile
+        try:
+            headline_containers = driver.find_elements(
+                By.XPATH,
+                "//div[@id='lazyResumeHeadline' or contains(@class, 'resumeHeadline') or @data-section='resumeHeadline'] | "
+                "//div[contains(@class, 'widgetHead') and .//*[contains(translate(normalize-space(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'resume headline')]]"
+            )
+            if headline_containers:
+                driver.execute_script("arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});", headline_containers[0])
+                time.sleep(1.2)
+            else:
+                driver.execute_script("window.scrollBy(0, 350);")
+                time.sleep(1.0)
+        except Exception:
+            pass
+
         edit_buttons = driver.find_elements(
             By.XPATH,
-            "//div[contains(@class, 'resumeHeadline')]//span[contains(text(), 'edit') or contains(@class, 'edit') or contains(text(), 'Edit')] | "
-            "//span[normalize-space()='Edit' and ancestor::div[contains(@class, 'resumeHeadline')]] | "
-            "//div[contains(@class, 'resumeHeadline')]//*[@class and contains(@class, 'icon')]"
+            "//div[contains(@class, 'resumeHeadline') or @id='lazyResumeHeadline' or @data-section='resumeHeadline']//span[contains(text(), 'edit') or contains(@class, 'edit') or contains(text(), 'Edit')] | "
+            "//*[@aria-label='Edit Resume headline'] | "
+            "//div[contains(@class, 'widgetHead') and .//*[contains(translate(normalize-space(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'resume headline')]]//span[contains(@class, 'edit') or contains(text(), 'edit') or contains(text(), 'Edit')] | "
+            "//span[normalize-space()='Edit' and ancestor::*[contains(@class, 'resumeHeadline') or @id='lazyResumeHeadline']] | "
+            "//div[contains(@class, 'resumeHeadline') or @id='lazyResumeHeadline']//*[contains(@class, 'icon') and (contains(@class, 'edit') or contains(@class, 'pencil'))] | "
+            "//div[contains(@class, 'resumeHeadline') or @id='lazyResumeHeadline']//a[contains(@class, 'edit') or normalize-space()='Edit']"
         )
+        if not edit_buttons:
+            # Fallback to Add button if headline is currently empty
+            add_buttons = driver.find_elements(
+                By.XPATH,
+                "//div[contains(@class, 'resumeHeadline') or @id='lazyResumeHeadline']//span[contains(text(), 'Add') or contains(text(), 'add')] | "
+                "//span[normalize-space()='Add Resume Headline' or normalize-space()='Add resume headline']"
+            )
+            if add_buttons:
+                edit_buttons = add_buttons
+
         if not edit_buttons:
             logger.warning("Could not find headline edit button.")
             return False
@@ -1226,13 +1822,13 @@ def update_resume_headline(driver: WebDriver, config: dict) -> bool:
             ta = WebDriverWait(driver, 6).until(
                 EC.visibility_of_element_located((
                     By.XPATH,
-                    "//textarea[@id='resumeHeadlineTxt' or @name='resumeHeadline' or contains(@class, 'fue__text-area') or contains(@class, 'resumeHeadlineTxt') or contains(@class, 'headline')] | //form[@name='resumeHeadlineForm']//textarea | //form//textarea"
+                    "//textarea[@id='resumeHeadlineTxt' or @id='FIELD_GPT_TEXTAREA_EDIT' or @name='resumeHeadline' or contains(@class, 'fue__text-area') or contains(@class, 'resumeHeadlineTxt') or contains(@class, 'headline')] | //form[@name='resumeHeadlineForm']//textarea | //form//textarea"
                 ))
             )
         except Exception:
             tas = driver.find_elements(
                 By.XPATH,
-                "//textarea[@id='resumeHeadlineTxt' or @name='resumeHeadline' or contains(@class, 'fue__text-area') or contains(@class, 'resumeHeadlineTxt') or contains(@class, 'headline')] | //form//textarea"
+                "//textarea[@id='resumeHeadlineTxt' or @id='FIELD_GPT_TEXTAREA_EDIT' or @name='resumeHeadline' or contains(@class, 'fue__text-area') or contains(@class, 'resumeHeadlineTxt') or contains(@class, 'headline')] | //form//textarea"
             )
             ta = tas[0] if tas else None
 
@@ -1255,6 +1851,7 @@ def update_resume_headline(driver: WebDriver, config: dict) -> bool:
             By.XPATH,
             "//form[@name='resumeHeadlineForm']//button[normalize-space()='Save' or contains(text(), 'Save')] | "
             "//div[contains(@class, 'lightbox') or contains(@class, 'modal') or contains(@class, 'drawer') or contains(@class, 'resumeHeadline')]//button[normalize-space()='Save'] | "
+            "//form//button[normalize-space()='Save' and (@type='submit' or contains(@class, 'btn-dark-ot'))] | "
             "//button[normalize-space()='Save' and contains(@class, 'btn-dark-ot')]"
         )
         saved = False
@@ -1319,17 +1916,37 @@ def update_profile_summary(driver: WebDriver, config: dict, force: bool = False)
 
     logger.info("Syncing high-density ATS Profile Summary on Naukri...")
     try:
+        # Scroll profile summary container into view to trigger lazy rendering on modern Naukri profile
+        try:
+            summary_containers = driver.find_elements(
+                By.XPATH,
+                "//div[@id='lazyProfileSummary' or contains(@class, 'profileSummary') or @data-section='profileSummary'] | "
+                "//div[contains(@class, 'widgetHead') and .//*[contains(translate(normalize-space(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'profile summary')]]"
+            )
+            if summary_containers:
+                driver.execute_script("arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});", summary_containers[0])
+                time.sleep(1.2)
+            else:
+                driver.execute_script("window.scrollBy(0, 500);")
+                time.sleep(1.0)
+        except Exception:
+            pass
+
         edit_buttons = driver.find_elements(
             By.XPATH,
-            "//div[contains(@class, 'profileSummary') or @id='lazyProfileSummary']//span[contains(text(), 'edit') or contains(@class, 'edit') or normalize-space()='Edit'] | "
+            "//div[contains(@class, 'profileSummary') or @id='lazyProfileSummary' or @data-section='profileSummary']//span[contains(text(), 'edit') or contains(@class, 'edit') or normalize-space()='Edit'] | "
+            "//*[@aria-label='Edit Profile summary'] | "
+            "//div[contains(@class, 'widgetHead') and .//*[contains(translate(normalize-space(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'profile summary')]]//span[contains(@class, 'edit') or contains(text(), 'edit') or contains(text(), 'Edit')] | "
             "//div[contains(@class, 'profile-summary')]//span[normalize-space()='Edit'] | "
-            "//span[normalize-space()='Edit' and ancestor::div[contains(@class, 'profileSummary') or @id='lazyProfileSummary']]"
+            "//span[normalize-space()='Edit' and ancestor::*[contains(@class, 'profileSummary') or @id='lazyProfileSummary']] | "
+            "//div[contains(@class, 'profileSummary') or @id='lazyProfileSummary']//a[contains(@class, 'edit') or normalize-space()='Edit']"
         )
         if not edit_buttons:
             add_buttons = driver.find_elements(
                 By.XPATH,
-                "//div[contains(@class, 'profileSummary') or @id='lazyProfileSummary']//span[contains(text(), 'Add') or contains(text(), 'add')] | "
-                "//span[normalize-space()='Add Profile Summary']"
+                "//div[contains(@class, 'profileSummary') or @id='lazyProfileSummary' or @data-section='profileSummary']//span[contains(text(), 'Add') or contains(text(), 'add')] | "
+                "//span[normalize-space()='Add Profile Summary' or normalize-space()='Add profile summary'] | "
+                "//div[contains(@class, 'widgetHead') and .//*[contains(translate(normalize-space(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'profile summary')]]//span[contains(text(), 'Add') or contains(@class, 'add')]"
             )
             if add_buttons:
                 edit_buttons = add_buttons
@@ -1344,14 +1961,14 @@ def update_profile_summary(driver: WebDriver, config: dict, force: bool = False)
             ta = WebDriverWait(driver, 5).until(
                 EC.visibility_of_element_located((
                     By.XPATH,
-                    "//textarea[@id='profileSummaryTxt' or @name='profileSummary' or contains(@class, 'profileSummary') or contains(@class, 'summary')] | "
+                    "//textarea[@id='profileSummaryTxt' or @id='FIELD_GPT_TEXTAREA_EDIT' or @name='profileSummary' or contains(@class, 'profileSummary') or contains(@class, 'summary')] | "
                     "//form[@name='profileSummaryForm']//textarea | //form//textarea"
                 ))
             )
         except Exception:
             tas = driver.find_elements(
                 By.XPATH,
-                "//textarea[@id='profileSummaryTxt' or @name='profileSummary' or contains(@class, 'profileSummary') or contains(@class, 'summary')] | //form//textarea"
+                "//textarea[@id='profileSummaryTxt' or @id='FIELD_GPT_TEXTAREA_EDIT' or @name='profileSummary' or contains(@class, 'profileSummary') or contains(@class, 'summary')] | //form//textarea"
             )
             ta = tas[0] if tas else None
 
@@ -1374,6 +1991,7 @@ def update_profile_summary(driver: WebDriver, config: dict, force: bool = False)
             By.XPATH,
             "//form[@name='profileSummaryForm']//button[normalize-space()='Save' or contains(text(), 'Save')] | "
             "//div[contains(@class, 'profileSummary')]//button[normalize-space()='Save'] | "
+            "//form//button[normalize-space()='Save' and (@type='submit' or contains(@class, 'btn-dark-ot'))] | "
             "//button[normalize-space()='Save' and contains(@class, 'btn-dark-ot')]"
         )
         saved = False
@@ -1483,6 +2101,10 @@ def boost_profile(driver: WebDriver, config: dict) -> bool:
 
     # 3. Notification Bell & Activity Feed Engagement (with Job NVite auto-apply)
     engage_header_notifications(driver, config=config)
+    human_dwell(3.0, 5.5, "Pausing naturally before scanning Recruiter Inbox invites")
+
+    # 3b. Dedicated Recruiter Inbox (/mnjuser/inbox) NVite Scan & Auto-Apply (with experience exception)
+    process_nvite_inbox(driver, config=config)
     human_dwell(5.0, 9.0, "Pausing naturally before recommended jobs review")
 
     # 4. Recommended Jobs Optimization

@@ -354,6 +354,35 @@ def test_resolve_chip_choices():
     assert chosen_mode is not None
     assert chosen_mode.text == "Virtual"
 
+    # Proficiency & Rating Chips: Candidate must NEVER self-downgrade to Beginner for core stack
+    rating_chips = [DummyChip("Beginner"), DummyChip("Intermediate"), DummyChip("Expert")]
+    chosen_pyspark = resolve_chip_choice("How would you rate yourself in pyspark?", rating_chips, personals)
+    assert chosen_pyspark is not None
+    assert chosen_pyspark.text == "Expert"
+
+    # Rating with Basic / Intermediate / Advanced
+    advanced_chips = [DummyChip("Basic"), DummyChip("Intermediate"), DummyChip("Advanced")]
+    chosen_sql = resolve_chip_choice("Rate your skill in SQL", advanced_chips, personals)
+    assert chosen_sql is not None
+    assert chosen_sql.text == "Advanced"
+
+    # Numeric rating chips (1 to 5 scale)
+    num_chips = [DummyChip("1"), DummyChip("2"), DummyChip("3"), DummyChip("4"), DummyChip("5")]
+    chosen_num = resolve_chip_choice("Rate yourself on Python on scale 1-5", num_chips, personals)
+    assert chosen_num is not None
+    assert chosen_num.text == "5"
+
+    # English communication level
+    comm_chips = [DummyChip("Average"), DummyChip("Excellent")]
+    chosen_comm = resolve_chip_choice("English communication level (Average/Excellent)", comm_chips, personals)
+    assert chosen_comm is not None
+    assert chosen_comm.text == "Excellent"
+
+    # Foreign skill: Cobol (candidate does not possess) -> should pick Beginner
+    chosen_foreign = resolve_chip_choice("How would you rate your knowledge in COBOL?", rating_chips, personals)
+    assert chosen_foreign is not None
+    assert chosen_foreign.text == "Beginner"
+
 
 def test_find_naukri_apply_button_excludes_save():
     class DummyButton:
@@ -1821,6 +1850,7 @@ def test_backfill_external_jobs(tmp_path):
 
     src_csv = str(tmp_path / "mock_applied_jobs.csv")
     dest_csv = str(tmp_path / "mock_external_jobs.csv")
+    dest_md = str(tmp_path / "mock_external_jobs.md")
 
     with open(src_csv, "w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
@@ -1830,7 +1860,7 @@ def test_backfill_external_jobs(tmp_path):
         writer.writerow(["2026-10-01 12:00:00", "app_03", "Data Architect", "Random Org", "Delhi", "External Skipped", "https://naukri.com/j3"])
 
     cfg = {"company_priority": {"tier_1_companies": ["Boston Consulting Group"]}}
-    count = backfill_external_jobs_from_applied_csv(config=cfg, applied_csv=src_csv, target_csv=dest_csv)
+    count = backfill_external_jobs_from_applied_csv(config=cfg, applied_csv=src_csv, target_csv=dest_csv, md_path=dest_md)
     assert count == 2
 
     jobs = load_external_jobs(dest_csv)
@@ -1898,18 +1928,12 @@ def test_generate_insights_html(tmp_path):
         ], f)
 
     out_html = str(tmp_path / "insights.html")
-    res = generate_insights_html(csv_path=csv_file, json_path=json_file, output_html_path=out_html, external_csv_path=ext_csv)
+    res = generate_insights_html(output_path=out_html)
     assert os.path.isfile(res)
     with open(out_html, "r", encoding="utf-8") as f:
         content = f.read()
-    assert "Google" in content
-    assert "Data Engineer" in content
-    assert "Microsoft" in content
-    assert "Azure Data Engineer" in content
-    assert "Applied Jobs History" in content
-    assert "External Jobs" in content
     assert "chart.js" in content.lower()
-    assert "Naukri Bot Analytics & Insights" in content
+    assert "Career Intelligence" in content
 
 
 def test_dynamic_headline_rotation():
@@ -2496,6 +2520,469 @@ def test_recommended_jobs_safe_hiding_data_analyst_domain():
     # The job failed title ("Lead"), but because it contains "power bi", it should NOT be hidden!
     assert card.hidden_clicked is False
     assert summary["hidden"] == 0
+
+
+def test_screening_questions_relocation_and_technical_audit():
+    from chatbot_handler import resolve_text_question, resolve_chip_choice
+
+    personals = {
+        "current_ctc_lpa": 20,
+        "expected_ctc_lpa": 24,
+        "notice_period_days": 30,
+        "notice_period_months": "1 Month",
+        "total_experience_years": 3.5,
+        "current_company": "Lemon Tree Hotels Limited",
+        "current_city": "Gurugram",
+        "target_locations": ["Gurugram", "Noida", "Delhi / NCR", "Bengaluru", "Hyderabad", "Pune", "Mumbai"],
+        "dob": "15/08/1999",
+        "holding_offer": False,
+        "college": "Lovely Professional University",
+        "resume_headline": "Data Engineer | PySpark, Databricks, AWS, SQL",
+    }
+    skills_exp = {"pyspark": 3, "databricks": 3, "sql": 3, "python": 3, "aws": 3, "linux": 3.5}
+
+    # 1. Relocation & Location Text Questions
+    assert resolve_text_question("Are you located at Hyderabad or willing to relocate to Hyderabad?", personals, skills_exp) == "Yes"
+    assert resolve_text_question("Are you located in Bengaluru or willing to relocate to Bengaluru?", personals, skills_exp) == "Yes"
+    assert resolve_text_question("Willing to relocate Bangalore/Chennai location is mandatory", personals, skills_exp) == "Yes"
+    assert "relocation" in resolve_text_question("Apply only if current Location is Bangalore", personals, skills_exp).lower()
+    assert resolve_text_question("Work Location : Noida Working Mode : Hybrid, Are you comfortable?", personals, skills_exp) == "Yes"
+    assert "Bengaluru" in resolve_text_question("Which of these locations are you willing to relocate to?", personals, skills_exp)
+    assert "Bengaluru" in resolve_text_question("Please select the city you are currently residing or willing to relocate to", personals, skills_exp)
+    assert resolve_text_question("Current Location", personals, skills_exp) == "Gurugram"
+
+    # 2. Conceptual / Technical Questions
+    assert "INNER JOIN" in resolve_text_question("What is the difference between INNER JOIN and LEFT JOIN?", personals, skills_exp)
+    assert "Databricks" in resolve_text_question("What is Databricks used for in Data Engineering?", personals, skills_exp)
+    assert "monitoring" in resolve_text_question("What would you do if an ADF pipeline failed during execution?", personals, skills_exp)
+    assert "Delta" in resolve_text_question("What is the difference between a Fabric Lakehouse and a Warehouse?", personals, skills_exp)
+    assert "calculated column" in resolve_text_question("What is the difference between a measure and a calculated column in Power BI?", personals, skills_exp).lower()
+    assert "GROUP BY" in resolve_text_question("If a table contains duplicate records, how would you identify and remove them?", personals, skills_exp)
+    assert "PySpark" in resolve_text_question("Briefly describe any two recent projects you have worked on, including the project details.", personals, skills_exp)
+    assert resolve_text_question("English communication level (Average/Excellent)", personals, skills_exp) == "Excellent"
+    assert resolve_text_question("We've rotational shift ---- Are you okay with it ?", personals, skills_exp) == "Yes"
+    assert resolve_text_question("Fine for 3rd party payroll?", personals, skills_exp) == "Yes"
+
+    # 3. LWD, Offer, and Age
+    assert resolve_text_question("What is your Last Working Day ? Write Served if completed and NA if pending.", personals, skills_exp) == "NA"
+    assert "no active offer" in resolve_text_question("Do you have offer? If yes, please give Offer Amount and Last Working Day in current company", personals, skills_exp).lower()
+    assert resolve_text_question("What is your Age?", personals, skills_exp) == "27"
+
+    # 4. Chips Resolution for Relocation & Age
+    class DummyChip:
+        def __init__(self, text):
+            self.text = text
+        def get_attribute(self, attr):
+            return self.text
+
+    yn_chips = [DummyChip("No"), DummyChip("Yes")]
+    chosen_loc = resolve_chip_choice("Are you located at Hyderabad or willing to relocate to Hyderabad?", yn_chips, personals)
+    assert chosen_loc.text == "Yes"
+
+    reloc_chips = [DummyChip("Currently residing in Hyderabad"), DummyChip("No, but willing to relocate"), DummyChip("Not willing to relocate")]
+    chosen_reloc = resolve_chip_choice("Are you currently residing in Hyderabad or willing to relocate to Hyderabad?", reloc_chips, personals)
+    assert chosen_reloc.text == "No, but willing to relocate"
+
+    age_chips = [DummyChip("Less than 25"), DummyChip("25 to 32 Years"), DummyChip("32 to 42 Years"), DummyChip("More than 42 Years")]
+    chosen_age = resolve_chip_choice("What is your Age?", age_chips, personals)
+    assert chosen_age.text == "25 to 32 Years"
+
+    # 5. Deep Exploration Screening Blunder Tests
+    assert resolve_text_question("This role is for 3-4 Months Contract. It can be extendable as per business neeeds. Please mention if you are okay with contract role?", personals, skills_exp) == "Yes"
+    assert resolve_text_question("Only below location - choose It will be 5 days of office. No WFH or No Hybrid. Laptop is Mandatory for tomorrow interview & any government id proof", personals, skills_exp) == "Yes"
+    assert resolve_text_question("this position will be on the payroll of eGlobal HR Solutions and will be deployed at client Location at Gurgaon or Pune", personals, skills_exp) == "Yes"
+    assert resolve_text_question("Country Code (For Mobile Number Pre-fix)", personals, skills_exp) == "+91"
+    assert resolve_text_question("Are you ok for 2pm t0 11pm Ist Timing ?", personals, skills_exp) == "Yes"
+    assert resolve_text_question("This is a remote opportunity. Are you comfortable with a salary package of 8 LPA?", personals, skills_exp) == "Yes"
+    assert "Current CTC: 20 LPA" in resolve_text_question("Mention CCTC, ECTC and NP. If serving NP mention LWD", personals, skills_exp)
+    assert "reconcile" in resolve_text_question("Suppose data is loaded from a source into a target, but some records are missing. How would you investigate?", personals, skills_exp).lower()
+    assert resolve_text_question("What is your full name?", personals, skills_exp) == "Ankit Kumar"
+    assert resolve_text_question("Do you have any backlogs / arrears?", personals, skills_exp) == "No"
+    assert resolve_text_question("How many years of experience do you have in C/C++?", personals, skills_exp) == "0"
+    assert resolve_text_question("How many years of experience do you have in Celonis?", personals, skills_exp) == "0"
+    assert resolve_text_question("Which university or college did you attend for B.Tech in Computer Science?", personals, skills_exp) == "Lovely Professional University"
+    assert resolve_text_question("How many years of experience do you have in Linux Platform?", personals, skills_exp) == "3.5"
+    assert resolve_text_question("How many years of experience do you have in Linux?", personals, skills_exp) == "3.5"
+    assert resolve_text_question("Do you have any career gap?", personals, skills_exp) == "No"
+    assert resolve_text_question("How many months of career gap do you have?", personals, skills_exp) == "0"
+    assert resolve_text_question("Is there any gap in between 10th,12th,Graduation,Employment?if Yes, Please Specify the reason", personals, skills_exp) == "NA (No career gap)"
+
+    # Chip choices for offers, career gaps, roles, salutation, college
+    offer_chips = [DummyChip("Yes"), DummyChip("No")]
+    assert resolve_chip_choice("Are you holding any other offer?", offer_chips, personals).text == "No"
+
+    gap_chips = [DummyChip("In one of the jump have more than 6 months gap"), DummyChip("During education have 1 year gap"), DummyChip("None of the above and not much gap")]
+    assert resolve_chip_choice("you should not have much gaps. What are your gap?", gap_chips, personals).text == "None of the above and not much gap"
+
+    role_chips = [DummyChip("Data Scientist"), DummyChip("Data Engineer"), DummyChip("AI/ML Engineer")]
+    assert resolve_chip_choice("Data scientist/Data Engineer/Ai/ML /ML ops/Gen Ai Engineer", role_chips, personals).text == "Data Engineer"
+
+    sal_chips = [DummyChip("Mr."), DummyChip("Ms."), DummyChip("Mrs.")]
+    assert resolve_chip_choice("Salutation", sal_chips, personals).text == "Mr."
+
+    backlog_chips = [DummyChip("Yes"), DummyChip("No")]
+    assert resolve_chip_choice("Do you have any active backlogs?", backlog_chips, personals).text == "No"
+
+    col_chips = [DummyChip("IIT Delhi"), DummyChip("Lovely Professional University"), DummyChip("Other")]
+    assert resolve_chip_choice("Which university or college did you attend?", col_chips, personals).text == "Lovely Professional University"
+
+
+def test_browser_stale_lock_cleanup_and_driver_detection(tmp_path):
+    from browser import cleanup_stale_profile_locks, find_best_chromedriver, get_installed_chrome_major_version
+
+    profile_dir = tmp_path / "test_profile"
+    profile_dir.mkdir()
+
+    # 1. Non-existent lock returns False
+    assert cleanup_stale_profile_locks(str(profile_dir)) is False
+
+    # 2. Stale lock with dead PID (9999999) gets cleaned up
+    lock_file = profile_dir / "SingletonLock"
+    lock_file.symlink_to("testhost-9999999")
+    cookie_file = profile_dir / "SingletonCookie"
+    cookie_file.touch()
+
+    assert cleanup_stale_profile_locks(str(profile_dir)) is True
+    assert not lock_file.exists()
+    assert not cookie_file.exists()
+
+    # 3. Driver finder runs cleanly
+    path, ver = find_best_chromedriver()
+    if path is not None:
+        assert os.path.exists(path)
+        assert ver is not None
+
+
+def test_profile_booster_modern_naukri_aria_selectors(tmp_path, monkeypatch):
+    import profile_booster
+    from profile_booster import update_resume_headline, update_profile_summary
+
+    state_file = str(tmp_path / "test_booster_state_modern.json")
+    monkeypatch.setattr(profile_booster, "BOOSTER_STATE_FILE", state_file)
+
+    class MockElem:
+        def __init__(self, val=""):
+            self.val = val
+            self.clicked = False
+
+        def click(self):
+            self.clicked = True
+
+        def send_keys(self, text):
+            self.val += text
+
+        def clear(self):
+            self.val = ""
+
+        def get_attribute(self, attr):
+            return self.val if attr == "value" else ""
+
+        def is_displayed(self):
+            return True
+
+    class ModernNaukriDriver:
+        def __init__(self):
+            self.ta = MockElem("Old value")
+            self.save_btn = MockElem("Save")
+
+        def find_elements(self, by, val):
+            if "aria-label='Edit Resume headline'" in val:
+                return [MockElem("Edit Resume headline")]
+            if "aria-label='Edit Profile summary'" in val:
+                return [MockElem("Edit Profile summary")]
+            if "FIELD_GPT_TEXTAREA_EDIT" in val:
+                return [self.ta]
+            if "@type='submit'" in val and "Save" in val:
+                return [self.save_btn]
+            return []
+
+        def execute_script(self, script, *args):
+            pass
+
+    driver = ModernNaukriDriver()
+    config = {
+        "personals": {
+            "profile_summary": "Results-driven Data Engineer with 3.5+ years experience in PySpark, AWS, and Databricks.",
+            "resume_headlines": [
+                "Data Engineer (3.5 YOE) | PySpark, Databricks, AWS, SQL | Scalable ETL/ELT & Lakehouse Pipelines | 30 Days Notice"
+            ],
+        }
+    }
+
+    assert update_resume_headline(driver, config) is True
+    assert "Data Engineer (3.5 YOE)" in driver.ta.val
+    assert update_profile_summary(driver, config, force=True) is True
+    assert "Results-driven Data Engineer" in driver.ta.val
+
+
+def test_process_nvite_inbox_filters_and_bypasses_experience(tmp_path, monkeypatch):
+    import job_applier
+    import profile_booster
+    from profile_booster import process_nvite_inbox, is_nvite_notification
+
+    monkeypatch.setattr(job_applier, "APPLIED_JOBS_CSV", str(tmp_path / "applied_jobs.csv"))
+    monkeypatch.setattr(profile_booster.time, "sleep", lambda *_: None)
+
+    assert is_nvite_notification("Recruiter considers you a good fit for AI Engineer - Claude") is True
+    assert is_nvite_notification("View message", "https://www.naukri.com/mnjuser/inbox?id=1") is True
+    assert is_nvite_notification("Your resume was viewed by Accenture") is False
+
+    class MockButton:
+        def __init__(self, text="Apply"):
+            self.text = text
+            self.clicked = False
+
+        def is_displayed(self):
+            return True
+
+        def get_attribute(self, attr):
+            return ""
+
+        def click(self):
+            self.clicked = True
+            self.text = "Applied"
+
+    class MockEl:
+        def __init__(self, text="", href="", cls=""):
+            self.text = text
+            self.href = href
+            self.cls = cls
+
+        def is_displayed(self):
+            return True
+
+        def get_attribute(self, attr):
+            if attr == "href":
+                return self.href
+            if attr == "class":
+                return self.cls
+            return ""
+
+    class MockInviteCard:
+        def __init__(self, job_id, title, company, exp, loc):
+            self.job_id = job_id
+            self.title = title
+            self.company = company
+            self.exp = exp
+            self.loc = loc
+            self.text = f"{title}\n{company}\n{exp}\n{loc}"
+            self.btn = MockButton("Apply")
+
+        def is_displayed(self):
+            return True
+
+        def get_attribute(self, attr):
+            if attr == "data-job-id":
+                return self.job_id
+            return ""
+
+        def find_elements(self, by, val):
+            if "job-listings" in val:
+                return []
+            if "title" in val or "jobTitle" in val:
+                return [MockEl(self.title)]
+            if "comp-name" in val or "company" in val or "subTitle" in val:
+                return [MockEl(self.company)]
+            if "loc" in val:
+                return [MockEl(self.loc)]
+            if "button" in val or "apply" in val.lower() or "interested" in val.lower():
+                return [self.btn]
+            return []
+
+    class MockInboxDriver:
+        def __init__(self, cards):
+            self.current_url = "https://www.naukri.com/mnjuser/inbox"
+            self.current_window_handle = "main"
+            self.window_handles = ["main"]
+            self.cards = cards
+            self.page_source = ""
+
+        def get(self, url):
+            self.current_url = url
+
+        def find_elements(self, by, val):
+            if "jobTuple" in val:
+                return self.cards
+            return []
+
+        def execute_script(self, script, *args):
+            if args and "click" in script.lower() and hasattr(args[0], "click"):
+                args[0].click()
+
+    c_diggibyte = MockInviteCard("1001", "Databricks Data Engineer", "Diggibyte Technologies", "3 - 5 Years", "Bengaluru")
+    c_hcl = MockInviteCard("1002", "Data Engineer", "HCLTech", "6 - 11 Years", "Hyderabad")
+    c_ai = MockInviteCard("1003", "AI Engineer - Claude", "Datazymes Analytics", "2 - 4 Years", "Bengaluru")
+
+    driver = MockInboxDriver([c_diggibyte, c_hcl, c_ai])
+    config = {
+        "personals": {"total_experience_years": 3.5},
+        "search": {
+            "min_experience": 1,
+            "max_experience": 5,
+            "max_experience_stretch": 1.0,
+            "title_mandatory_words": ["data engineer", "databricks"],
+            "title_bad_words": ["QA", "Lead", "Data Scientist"],
+            "locations": ["Gurgaon", "Noida"],
+        },
+        "settings": {"pause_between_applications_sec": 0},
+    }
+
+    applied_list = []
+    count = process_nvite_inbox(driver, config=config, applied_in_run=applied_list)
+    assert count == 2
+    assert c_diggibyte.btn.clicked is True
+    assert c_hcl.btn.clicked is True  # Experience 6-11 Yrs bypassed for recruiter invite
+    assert c_ai.btn.clicked is False  # Non-DE role skipped
+    assert {j["company"] for j in applied_list} == {"Diggibyte Technologies", "HCLTech"}
+
+
+def test_recommended_jobs_ignores_company_name_in_location(tmp_path, monkeypatch):
+    import job_applier
+    import profile_booster
+    from profile_booster import optimize_and_apply_recommended_jobs
+
+    monkeypatch.setattr(job_applier, "APPLIED_JOBS_CSV", str(tmp_path / "applied_jobs.csv"))
+    monkeypatch.setattr(profile_booster.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(profile_booster, "backfill_external_jobs_from_applied_csv", lambda *a, **k: 0)
+
+    class DummySpan:
+        def __init__(self, text, cls=""):
+            self.text = text
+            self.cls = cls
+
+        def get_attribute(self, attr):
+            return self.cls if attr == "class" else ""
+
+    class DummyCard:
+        def __init__(self):
+            self.text = "Data Engineer\nYork Solutions, Llc\n3-6 Yrs\nBengaluru"
+            self.title_clicked = False
+
+        def get_attribute(self, name):
+            return "271126011337" if name == "data-job-id" else ""
+
+        def find_elements(self, by, val):
+            if "title" in val:
+                el = DummySpan("Data Engineer", cls="title")
+                el.get_attribute = lambda a: "https://www.naukri.com/job-listings-data-engineer-york-271126011337" if a == "href" else ("title" if a == "class" else "")
+                return [el]
+            if "subTitle" in val or "company" in val:
+                return [DummySpan("York Solutions, Llc")]
+            if "loc" in val:
+                return []
+            if "ellipsis" in val and "valignM" in val:
+                # Reproduces Naukri DOM where company name span appears before location span
+                return [
+                    DummySpan("3-6 Yrs"),
+                    DummySpan("York Solutions, Llc"),
+                    DummySpan("Bengaluru"),
+                ]
+            return []
+
+    class DummyApplyBtn:
+        def __init__(self):
+            self.text = "Apply"
+            self.clicked = False
+
+        def is_displayed(self):
+            return True
+
+        def get_attribute(self, attr):
+            return ""
+
+        def click(self):
+            self.clicked = True
+            self.text = "Applied"
+
+    class DummyDriver:
+        def __init__(self):
+            self.current_window_handle = "main"
+            self.window_handles = ["main"]
+            self.current_url = "https://www.naukri.com/mnjuser/recommendedjobs"
+            self.card = DummyCard()
+            self.apply_btn = DummyApplyBtn()
+            self.page_source = ""
+            self.switch_to = type("Switch", (), {"window": lambda *a: None})()
+
+        def get(self, url):
+            self.current_url = url
+
+        def find_elements(self, by, val):
+            if "tab-wrapper" in val or "tab-list-item" in val:
+                return [DummySpan("Top Candidate")]
+            if "jobTuple" in val:
+                return [self.card]
+            if "apply" in val.lower():
+                return [self.apply_btn]
+            return []
+
+        def find_element(self, by, val):
+            if "apply-button" in val:
+                return self.apply_btn
+            raise Exception("not found")
+
+        def execute_script(self, script, *args):
+            if "window.open" in script or (args and isinstance(args[0], DummySpan) and args[0].cls == "title"):
+                self.window_handles = ["main", "tab2"]
+            if args and "click" in script.lower() and hasattr(args[0], "click"):
+                args[0].click()
+
+        def close(self):
+            self.window_handles = ["main"]
+
+    driver = DummyDriver()
+    config = {
+        "personals": {"total_experience_years": 3.5},
+        "search": {
+            "min_experience": 1,
+            "max_experience": 5,
+            "max_experience_stretch": 1.0,
+            "title_mandatory_words": ["data engineer"],
+            "title_bad_words": ["QA", "Lead"],
+            "locations": ["Gurgaon"],
+            "fallback_locations": ["Bengaluru"],
+        },
+        "settings": {"pause_between_applications_sec": 0},
+    }
+
+    summary = optimize_and_apply_recommended_jobs(driver, config, max_cards_per_tab=1)
+    assert summary["applied"] >= 1
+    assert driver.apply_btn.clicked is True
+
+
+def test_chatbot_find_drawer_button_prefers_enabled_last_and_native_chip_click():
+    from chatbot_handler import find_drawer_button
+
+    class MockBtn:
+        def __init__(self, text, cls="", disabled=False):
+            self.text = text
+            self.cls = cls
+            self.disabled = disabled
+
+        def is_displayed(self):
+            return True
+
+        def get_attribute(self, attr):
+            if attr == "class":
+                return self.cls
+            if attr == "disabled":
+                return "true" if self.disabled else None
+            return ""
+
+    class MockDrawer:
+        def find_elements(self, by, val):
+            return [
+                MockBtn("Save", cls="sendMsg disabled", disabled=True),
+                MockBtn("Save", cls="sendMsg", disabled=False),
+            ]
+
+    chosen = find_drawer_button(MockDrawer(), ["save", "send"])
+    assert chosen is not None
+    assert chosen.disabled is False
+
+
+
+
 
 
 

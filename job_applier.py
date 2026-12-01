@@ -56,9 +56,9 @@ def load_applied_job_ids() -> set:
             for row in reader:
                 jid = (row.get("Job ID") or "").strip()
                 jurl = (row.get("Job URL") or "").strip()
-                if jid:
+                if jid and jid.lower() != "nvite":
                     applied.add(jid)
-                if jurl:
+                if jurl and "/mnjuser/inbox" not in jurl.lower():
                     applied.add(jurl)
     except Exception as e:
         logger.warning(f"Could not read applied_jobs.csv: {e}")
@@ -720,10 +720,22 @@ def search_and_apply_stage(
                     except Exception as e:
                         logger.warning(f"  Error applying to job: {e}")
                     finally:
-                        # Close the job tab and return to search results
+                        # Safely close the opened job tab and return to the main search window
                         try:
-                            driver.close()
-                            driver.switch_to.window(original_window)
+                            current_handles = driver.window_handles
+                            if len(current_handles) > 1:
+                                if original_window in current_handles and driver.current_window_handle != original_window:
+                                    driver.close()
+                                    driver.switch_to.window(original_window)
+                                elif original_window in current_handles:
+                                    for h in current_handles:
+                                        if h != original_window:
+                                            driver.switch_to.window(h)
+                                            driver.close()
+                                    driver.switch_to.window(original_window)
+                            elif len(current_handles) == 1:
+                                # Only one window remains: do not close it to preserve session
+                                driver.switch_to.window(current_handles[0])
                         except Exception:
                             pass
 
@@ -898,6 +910,16 @@ def apply_to_naukri_jobs(driver: WebDriver, config: dict) -> int:
     total_applied = 0
     applied_in_run = []
     error_tracker = {"consecutive_transient_errors": 0}
+
+    # Stage 0: Process Recruiter Invites / Inbox (NVites) first with experience exception
+    try:
+        from profile_booster import process_nvite_inbox
+        nvite_applied = process_nvite_inbox(driver, config=config, applied_in_run=applied_in_run)
+        if nvite_applied > 0:
+            total_applied += nvite_applied
+            applied_set = load_applied_job_ids()
+    except Exception as e:
+        logger.warning(f"Recruiter Inbox (NVite) stage notice: {e}")
 
     try:
         for stage_idx, (stage_name, stage_locations) in enumerate(location_stages, 1):

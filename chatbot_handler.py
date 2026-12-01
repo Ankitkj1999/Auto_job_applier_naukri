@@ -428,14 +428,21 @@ def get_visible_selects(drawer) -> list:
 
 
 def find_drawer_button(drawer, keywords: list):
-    """Finds a button or clickable send div inside drawer matching any of the specified keywords."""
+    """
+    Finds an enabled, visible button or clickable send div inside drawer matching any
+    of the specified keywords. Prefers the last enabled match (the active step in a chat
+    drawer), falling back to a disabled match only if no enabled button is present.
+    """
     try:
         buttons = drawer.find_elements(
             By.XPATH,
+            ".//button | "
             ".//div[contains(@class, 'sendMsg')] | "
             ".//div[contains(@class, 'send') and not(contains(@class, 'sendMsgbtn_container'))] | "
-            ".//button | .//span[@role='button'] | .//div[@role='button'] | .//a[contains(@class, 'btn')]"
+            ".//span[@role='button'] | .//div[@role='button'] | .//a[contains(@class, 'btn')]"
         )
+        enabled_matches = []
+        disabled_matches = []
         for btn in buttons:
             try:
                 if not btn.is_displayed():
@@ -446,9 +453,21 @@ def find_drawer_button(drawer, keywords: list):
                 tid = (btn.get_attribute("id") or "").lower()
                 combined = f"{text} {cls} {aria} {tid}"
                 if any(k in combined for k in keywords):
-                    return btn
+                    is_disabled = (
+                        btn.get_attribute("disabled") is not None
+                        or (btn.get_attribute("aria-disabled") or "").lower() == "true"
+                        or "disabled" in cls
+                    )
+                    if is_disabled:
+                        disabled_matches.append(btn)
+                    else:
+                        enabled_matches.append(btn)
             except Exception:
                 continue
+        if enabled_matches:
+            return enabled_matches[-1]
+        if disabled_matches:
+            return disabled_matches[-1]
     except Exception:
         pass
     return None
@@ -550,11 +569,11 @@ def is_candidate_worked_company_mentioned(question: str, worked_companies: list)
     return False
 
 
-def resolve_chip_choice(question: str, chips: list, personals: dict):
+def resolve_chip_choice(question: str, chips: list, personals: dict, skills_exp: dict = None):
     """
     Picks the best chip/button element based on question context and candidate profile.
     Guarantees returning an element with non-empty text or None.
-    Handles notice periods, locations, skills, education, and interview attendance.
+    Handles notice periods, locations, skills, proficiency ratings, education, and interview attendance.
     Never returns a 'Skip' option as an intentional choice.
     """
     valid_chips = []
@@ -589,7 +608,8 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
     # 1. Interview Attendance / Virtual Interview / Drive / Session / Date availability
     # e.g. "Surely will u attend virtual interview on 24th March (Tuesday)"
     # Chips: ["No - Not sure", "Yes will attend the virtual interview on 24th March (Tuesday)"]
-    if any(k in q for k in ["interview", "attend", "virtual", "drive", "walkin", "walk-in", "f2f", "face to face", "onsite", "on-site", "saturday", "sunday", "march", "slot"]):
+    if (any(k in q for k in ["interview", "attend", "virtual", "drive", "walkin", "walk-in", "f2f", "face to face", "onsite", "on-site", "saturday", "sunday", "march", "slot"])
+        and not any(k in q for k in ["college", "university", "school", "degree", "b.tech", "btech", "bachelor", "graduation"])):
         # Prioritize explicit affirmative options that do not contain negation
         for text, elem in chip_map.items():
             if any(pos in text for pos in ["yes", "will attend", "available", "agree", "confirm", "accept", "sure"]) and not any(neg in text for neg in ["no", "not sure", "cannot", "unable", "decline"]):
@@ -611,10 +631,14 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
             if y12 in text:
                 return elem
 
-    if re.search(r'\b(ug|undergraduate|under graduation|bachelor|graduation|graduate|b\.?tech|b\.?e|college|qualification|degree)\b', q):
+    if re.search(r'\b(ug|undergraduate|under graduation|bachelor|graduation|graduate|b\.?tech|b\.e\b|b\.e\.|\bbachelor of engineering\b|college|qualification|degree)\b', q):
         y_grad = str(personals.get("graduation_year", "2023"))
         for text, elem in chip_map.items():
             if y_grad in text:
+                return elem
+        cand_col = str(personals.get("college", personals.get("university", "Lovely Professional University"))).strip().lower()
+        for text, elem in chip_map.items():
+            if cand_col in text or "lovely professional" in text or "lpu" in text:
                 return elem
         candidate_qual = str(personals.get("highest_qualification", "")).strip().lower()
         pref_list = [p for p in [candidate_qual, "b.tech", "bachelor", "graduate", "b.e", "any graduate"] if p]
@@ -636,8 +660,20 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
     if any(k in q for k in ["notice period", "notice", "how soon", "when can you join", "days to join", "joining time"]) or (
         "joining" in q and not any(k in q for k in ["interview", "attend", "call"])
     ):
-        np_days = int(personals.get("notice_period_days", 30))
-        np_months = int(personals.get("notice_period_months", max(1, round(np_days / 30))))
+        try:
+            np_days = int(personals.get("notice_period_days", 30))
+        except Exception:
+            np_days = 30
+        raw_months = personals.get("notice_period_months", 1)
+        if isinstance(raw_months, str):
+            m = re.search(r'\d+', raw_months)
+            np_months = int(m.group(0)) if m else max(1, round(np_days / 30))
+        else:
+            try:
+                np_months = int(raw_months) if raw_months else max(1, round(np_days / 30))
+            except Exception:
+                np_months = max(1, round(np_days / 30))
+
         serving = bool(personals.get("serving_notice", False))
         preferred_labels = []
         if serving:
@@ -666,14 +702,64 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
                 return elem
         return valid_chips[0]
 
-    # 5. Location / Work preference / Commute / Relocation / Shift
-    if any(k in q for k in ["comfortable", "willing", "relocate", "commute", "gurgaon", "gurugram", "noida", "delhi", "office", "hybrid", "on-site", "work from office", "shift", "ready to work"]):
-        # Affirmative over negative
+    # 4.5 Age / Age Bracket question (e.g. "What is your Age?", "Age Criteria")
+    if any(k in q for k in ["what is your age", "your age", "age criteria", "age bracket", "age group", "age in years", "candidate age", "how old"]):
+        dob = personals.get("dob", "15/08/1999")
+        cand_age = 27
+        try:
+            parts = [int(p) for p in re.findall(r'\d+', dob)]
+            if len(parts) >= 3:
+                birth_year = parts[2] if parts[2] > 1000 else (parts[0] if parts[0] > 1000 else 1999)
+                cand_age = max(18, 2026 - birth_year)
+        except Exception:
+            pass
+
         for text, elem in chip_map.items():
-            if any(pos in text for pos in ["yes", "agree", "ready", "willing", "comfortable"]) and not any(neg in text for neg in ["no", "not sure", "cannot", "unable"]):
+            m_range = re.search(r'(\d+)\s*(?:-|to)\s*(\d+)', text)
+            if m_range:
+                low, high = int(m_range.group(1)), int(m_range.group(2))
+                if low <= cand_age <= high:
+                    return elem
+            m_lt = re.search(r'(?:<|less\s+than|below)\s*(\d+)', text)
+            if m_lt and cand_age < int(m_lt.group(1)):
                 return elem
+            m_gt = re.search(r'(?:>|more\s+than|above)\s*(\d+)', text)
+            if m_gt and cand_age > int(m_gt.group(1)):
+                return elem
+            if str(cand_age) in text:
+                return elem
+
+    # 5. Location / Relocation / Work preference / Commute / Shift / Work from Office
+    loc_triggers = [
+        "comfortable", "willing", "relocate", "relocating", "relocation", "commute",
+        "office", "hybrid", "on-site", "onsite", "work from office", "shift", "ready to work",
+        "located", "residing", "living in", "ready to relocate", "open to relocate", "based in",
+        "work location", "preferred location", "city", "travel", "ok to relocate", "willing to travel",
+        "gurgaon", "gurugram", "noida", "delhi", "bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "chennai"
+    ]
+    if any(k in q for k in loc_triggers):
+        # 5.1 Explicit affirmative relocation options (e.g. "Yes, willing to relocate", "No, but willing to relocate", "Ready to relocate")
         for text, elem in chip_map.items():
-            if any(loc.lower() in text for loc in ["gurgaon", "gurugram", "noida", "delhi"]):
+            if any(rel in text for rel in ["willing to relocate", "ready to relocate", "open to relocate", "residing or willing", "ready to move", "willing to move"]) and not any(neg in text for neg in ["not willing", "cannot relocate", "unable to relocate", "not open", "not interested"]):
+                return elem
+
+        # 5.2 General affirmative Yes / Agree / Ready / Comfortable options
+        for text, elem in chip_map.items():
+            if (text == "yes" or text.startswith("yes") or any(pos in text for pos in ["agree", "ready", "willing", "comfortable", "confirm"])) and not any(neg in text for neg in ["no", "not sure", "cannot", "unable", "not interested", "not willing"]):
+                return elem
+
+        # 5.3 City choice options (e.g. "Pune", "Bangalore", "Hyderabad", "Gurugram")
+        preferred_cities = [
+            "gurgaon", "gurugram", "noida", "delhi", "bengaluru", "bangalore", "hyderabad", "pune", "mumbai"
+        ]
+        # First priority: if question mentions a specific city, match that city chip
+        for text, elem in chip_map.items():
+            for c in preferred_cities:
+                if c in q and c in text and not any(neg in text for neg in ["none", "other", "not willing", "no"]):
+                    return elem
+        # Second priority: match any of candidate's preferred tech hubs
+        for text, elem in chip_map.items():
+            if any(c in text for c in preferred_cities) and not any(neg in text for neg in ["none", "other", "not willing", "no"]):
                 return elem
 
     # 6. Experience questions with numeric pills or range options
@@ -695,6 +781,64 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
             if str(exp_val) in text or str(int(exp_val)) in text:
                 return elem
         return valid_chips[0]
+
+    # 6.1 Proficiency / Rating / Knowledge / Expertise scale chips
+    # e.g. "How would you rate yourself in pyspark?", "Proficiency in Python", "Rate your skill in SQL"
+    # Chips: ["Beginner", "Intermediate", "Expert"], ["Basic", "Intermediate", "Advanced"], ["1", "2", "3", "4", "5"]
+    is_rating_q = any(k in q for k in [
+        "rate yourself", "rate your", "rating", "proficiency", "skill level",
+        "knowledge level", "level of experience", "how good are you", "scale of",
+        "scale 1", "competence", "how would you rate", "expertise", "communication level"
+    ])
+    has_rating_chips = any(k in chip_map for k in [
+        "beginner", "intermediate", "expert", "basic", "advanced",
+        "proficient", "novice", "competent", "excellent"
+    ])
+
+    if is_rating_q or has_rating_chips:
+        foreign_skills = [
+            "c/c++", "celonis", "sap abap", "abap", "pega",
+            "salesforce", "mainframe", "cobol", "servicenow", "solix", "timbr", "iics",
+            "informatica", "talend", "qlik", "cognos", "genie", "identity service",
+            "adobe experience platform", "mcc", "cdgc", "process mining"
+        ]
+        is_foreign = any(fs in q for fs in foreign_skills)
+
+        if is_foreign:
+            for pref in ["beginner", "basic", "novice", "fundamental", "1", "low", "average"]:
+                for text, elem in chip_map.items():
+                    if pref in text:
+                        return elem
+        else:
+            # Candidate possesses 3.5 YOE across core Data Engineering stack (PySpark, SQL, AWS, Databricks, Snowflake)
+            # Prioritize top-tier ratings (Expert / Advanced / Proficient / Excellent)
+            for pref in ["expert", "advanced", "proficient", "excellent", "fluent", "high"]:
+                for text, elem in chip_map.items():
+                    if pref in text:
+                        return elem
+            for pref in ["intermediate", "competent", "good"]:
+                for text, elem in chip_map.items():
+                    if pref in text:
+                        return elem
+
+            # Numeric rating chips (e.g. ['1', '2', '3', '4', '5'] or ['1'..'10'])
+            numeric_chips = []
+            for text, elem in chip_map.items():
+                m_num = re.fullmatch(r'\d+', text)
+                if m_num:
+                    numeric_chips.append((int(m_num.group(0)), elem))
+            if numeric_chips:
+                max_val = max(val for val, _ in numeric_chips)
+                if max_val <= 5:
+                    target_nums = [5, 4, 3]
+                else:
+                    target_nums = [9, 8, 10, 7]
+                for tn in target_nums:
+                    for val, elem in numeric_chips:
+                        if val == tn:
+                            return elem
+                numeric_chips.sort(key=lambda x: x[0], reverse=True)
+                return numeric_chips[0][1]
 
     # 6.5 CTC / Salary range chips
     if any(k in q for k in ["ctc", "salary", "compensation", "package", "drawn", "annual"]):
@@ -731,6 +875,68 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
             if any(neg in text for neg in ["never served", "no", "not served", "none"]):
                 return elem
 
+    # 8.1 Academic Backlogs, Arrears, Disciplinary / Criminal history
+    if any(k in q for k in ["backlog", "backlogs", "arrear", "arrears", "criminal", "convicted", "disciplinary", "court case", "police case"]):
+        for text, elem in chip_map.items():
+            if text == "no" or text.startswith("no") or any(neg in text for neg in ["none", "zero", "0", "nil"]):
+                return elem
+
+    # 8.2 Active Offer in Hand / Existing Offer
+    if any(k in q for k in ["holding any offer", "holding offer", "active offer", "existing offer", "other offer", "any other offer", "have an offer"]):
+        has_offer = bool(personals.get("holding_offer", False))
+        if not has_offer:
+            for text, elem in chip_map.items():
+                if text == "no" or text.startswith("no") or "don't have" in text or "do not have" in text:
+                    return elem
+        else:
+            for text, elem in chip_map.items():
+                if text == "yes" or text.startswith("yes"):
+                    return elem
+
+    # 8.3 Education or Career Gaps (e.g. "What are your gap?", "Do you have any gap?")
+    if any(k in q for k in ["gap", "gaps", "career gap", "education gap", "career break", "break in career", "break in education"]):
+        for text, elem in chip_map.items():
+            if any(pos in text for pos in [
+                "none of the above", "no gap", "not much gap", "no career gap", "no education gap",
+                "no gaps", "never", "0 months", "0 years", "0", "na", "no break", "nil", "not applicable"
+            ]) or text == "no" or text.startswith("no"):
+                return elem
+
+    # 8.4 Preferred Role / Title (e.g. "Data scientist/Data Engineer/Ai/ML /ML ops/Gen Ai Engineer")
+    if any(k in q for k in ["data engineer", "data scientist", "role", "designation", "profile", "job title"]):
+        for text, elem in chip_map.items():
+            if "data engineer" in text and not any(bad in text for bad in ["senior", "lead", "principal", "architect"]):
+                return elem
+            if "data engineer" in text:
+                return elem
+
+    # 8.5 Salutation & Gender
+    if any(k in q for k in ["salutation", "prefix"]):
+        gender = str(personals.get("gender", "male")).lower()
+        pref_sal = "mr." if gender == "male" else "ms."
+        for text, elem in chip_map.items():
+            if pref_sal in text or (pref_sal[:-1] in text and len(text) <= 4):
+                return elem
+    if any(k in q for k in ["gender", "sex"]):
+        gender = str(personals.get("gender", "male")).lower()
+        for text, elem in chip_map.items():
+            if gender in text:
+                return elem
+
+    # 8.6 Employment Type / Visa / Privacy Consent
+    if any(k in q for k in ["employment type", "job type"]):
+        for text, elem in chip_map.items():
+            if any(p in text for p in ["full time", "permanent", "regular"]):
+                return elem
+    if any(k in q for k in ["visa", "work permit", "work authorization", "visa type"]):
+        for text, elem in chip_map.items():
+            if any(p in text for p in ["citizen", "indian", "authorized", "na", "not applicable"]):
+                return elem
+    if any(k in q for k in ["consent", "privacy policy", "terms and conditions", "terms & conditions", "data privacy"]):
+        for text, elem in chip_map.items():
+            if any(p in text for p in ["yes", "agree", "accept", "i consent"]):
+                return elem
+
     # 9. Affirmative over negative preference (for general yes/no choices)
     for text, elem in chip_map.items():
         if (text == "yes" or text.startswith("yes") or "agree" in text or "confirm" in text or "available" in text) and not any(neg in text for neg in ["no", "not sure", "not available", "cannot"]):
@@ -744,7 +950,14 @@ def resolve_chip_choice(question: str, chips: list, personals: dict):
         if any(tech.lower() in text for tech in candidate_skills):
             return elem
 
-    # Fallback to the first valid non-empty chip
+    # Fallback to the best non-disqualifying chip
+    disqualifier_words = [
+        "beginner", "novice", "limited", "no experience", "not experienced",
+        "0 years", "0-1 years", "less than 1", "less than 2", "none", "no"
+    ]
+    safe_chips = [c for c in valid_chips if not any(d in (c.text or c.get_attribute("innerText") or "").lower() for d in disqualifier_words)]
+    if safe_chips:
+        return safe_chips[0]
     return valid_chips[0]
 
 
@@ -753,18 +966,27 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
     q = (question or "").lower()
     is_wn = whole_number or any(k in q for k in ["whole number", "between 0 and 99", "0-99", "0 to 99", "0 and 99"])
 
+    # 0. Check if question is descriptive/conceptual/scenario (NOT a numeric years/exp question)
+    is_descriptive_q = any(k in q for k in [
+        "describe", "explain", "detail", "write about", "summarize",
+        "suppose data", "how would you", "investigate", "difference between",
+        "solutions you personally", "responsibilities in detail", "use case", "briefly describe"
+    ]) and not is_wn
+
     # 1. QUANTITATIVE / YEARS OF EXPERIENCE QUESTIONS
     # e.g. "How many years of hands-on experience do you have in Snowflake?", "How many years of experience in SQL?", "Total experience"
     # CRITICAL: These must be evaluated before any affirmative Yes/No checks so "do you have" doesn't trigger "Yes"!
-    is_years_q = any(k in q for k in [
-        "how many years", "how many yrs", "how many year",
-        "years of", "yrs of", "how much experience",
-        "experience in years", "experience in yrs", "total years",
-        "relevant experience", "overall experience", "total experience",
-        "work experience", "rel exp", "relevant to", "relevant in"
-    ]) or (
-        any(w in q for w in ["experience", "eperience", "experiance"]) and
-        any(k in q for k in ["how many", "number of", "in years", "in yrs", "years", "yrs"])
+    is_years_q = not is_descriptive_q and (
+        any(k in q for k in [
+            "how many years", "how many yrs", "how many year",
+            "years of", "yrs of", "how much experience",
+            "experience in years", "experience in yrs", "total years",
+            "relevant experience", "overall experience", "total experience",
+            "work experience", "rel exp", "relevant to", "relevant in"
+        ]) or (
+            any(w in q for w in ["experience", "eperience", "experiance"]) and
+            any(k in q for k in ["how many", "number of", "in years", "in yrs", "years", "yrs"])
+        )
     )
 
     if is_years_q:
@@ -773,7 +995,20 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
             pattern = r'\b' + re.escape(skill) + r'\b'
             if re.search(pattern, q):
                 return sanitize_whole_number(years, 0, 99) if is_wn else str(years)
-        # Fallback to total/relevant experience for general or unmatched skills
+        # Dedicated check for Linux / Unix / Shell / Bash (3.5+ years experience)
+        if re.search(r'\b(linux|unix|shell|bash)\b', q):
+            l_exp = skills_exp.get("linux", personals.get("total_experience_years", 3.5))
+            return sanitize_whole_number(l_exp, 0, 99) if is_wn else str(l_exp)
+        # Check for unpossessed niche foreign skills: return "0"
+        foreign_skills = [
+            "c/c++", "celonis", "sap abap", "abap", "pega",
+            "salesforce", "mainframe", "cobol", "servicenow", "solix", "timbr", "iics",
+            "informatica", "talend", "qlik", "cognos", "genie", "identity service",
+            "adobe experience platform", "mcc", "cdgc", "process mining"
+        ]
+        if any(fs in q for fs in foreign_skills):
+            return "0"
+        # Fallback to total/relevant experience for general or unmatched data engineering skills
         exp = personals.get("total_experience_years", 3.5)
         return sanitize_whole_number(exp, 0, 99) if is_wn else str(exp)
 
@@ -818,51 +1053,75 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
     if any(k in q for k in ["gov id", "id number"]):
         return str(personals.get("pan_card_number", ""))
 
-    # 5. Date of Birth (DOB)
+    # 5. Date of Birth (DOB) & Age
     if any(k in q for k in ["dob", "date of birth", "birth date", "birthdate"]):
         return str(personals.get("dob", ""))
+    if any(k in q for k in ["what is your age", "your age", "age in years", "candidate age", "how old are you"]) and not any(k in q for k in ["percentage", "marks"]):
+        dob = personals.get("dob", "15/08/1999")
+        cand_age = 27
+        try:
+            parts = [int(p) for p in re.findall(r'\d+', dob)]
+            if len(parts) >= 3:
+                birth_year = parts[2] if parts[2] > 1000 else (parts[0] if parts[0] > 1000 else 1999)
+                cand_age = max(18, 2026 - birth_year)
+        except Exception:
+            pass
+        return str(cand_age)
 
     # 6. Statutory & Employment Documents (PF, UAN, Form 16, Payslips)
     # e.g. "Do have PF & Form 16?", "Are you having PF and UAN number", "Do you have Form 16?"
     if any(k in q for k in ["pf", "form 16", "form-16", "uan", "provident fund", "salary slip", "payslip", "relieving letter", "experience letter", "bank statement"]):
         return "Yes"
 
-    # 7. Interview Timeslot / Time questions / Available timing
+    # 7. Work Shifts & Working Hours Confirmation (must be evaluated BEFORE interview timing!)
+    if any(k in q for k in ["shift", "rotational shift", "night shift", "2pm t0 11pm", "2pm to 11pm", "ist timing", "uk shift", "us shift", "work hours", "working hours", "7-11 pm"]):
+        if any(k in q for k in ["comfortable", "ready", "ok for", "okay with", "fine with", "willing", "open to", "agree"]) or any(q.startswith(w) for w in ["are you", "can you", "do you", "will you"]):
+            return "Yes"
+
+    # 7.1 Interview Timeslot / Time questions / Available timing
     # e.g. "Available timing", "24th March (Tuesday).Mention Time from 10 am to 4pm...", "What is your preferred time slot?"
-    if any(k in q for k in ["mention time", "timeslot", "time slot", "what time", "preferred time", "suitable time", "interview time", "available timing", "timing"]) or (
+    if any(k in q for k in ["mention time", "timeslot", "time slot", "what time", "preferred time", "suitable time", "interview time", "available timing"]) or (
         "time" in q and any(k in q for k in ["am to", "pm to", "10 am", "11 am", "12 pm", "1 pm", "2 pm", "3 pm", "4 pm", "slot"])
     ):
         return str(personals.get("preferred_interview_time", "1:30 PM"))
 
-    # 7.1 Interview Mode Preference (Virtual / Flexible)
+    # 7.2 Interview Mode Preference (Virtual / Flexible)
     if any(k in q for k in ["mode of interview", "interview mode", "interview type", "preferred interview mode", "preferred mode of interview"]):
         return "Virtual"
 
     # 8. Interview Attendance / Availability / Drive / Session / Mode
     # e.g. "Are you available upcoming Saturday for first round", "Surely will u attend virtual interview", "Will you attend"
-    if any(k in q for k in [
+    if (any(k in q for k in [
         "attend", "virtual interview", "f2f", "face to face", "drive", "walkin", "walk-in",
         "onsite", "on-site", "in-person", "in person", "available upcoming", "available on",
         "will you attend", "ready to attend", "willing to attend", "come for interview",
         "come to office for", "come for face to face", "appear for interview", "available for interview"
-    ]):
+    ]) and not any(k in q for k in ["college", "university", "school", "degree", "b.tech", "btech", "bachelor", "graduation", "tcs registration", "ep number", "ep no"])):
         return "Yes"
 
-    # 8.1 Active Offers in Hand / Holding Offers (must evaluate before general CTC)
-    if any(k in q for k in ["holding any offer", "holding offer", "any offer", "active offer", "other offer", "offered ctc", "counter offer"]):
+    # 8.1 Active Offers in Hand / Holding Offers (must evaluate before general CTC and LWD)
+    if (("offer" in q and any(k in q for k in ["holding", "have", "active", "other", "counter", "offered ctc", "any offer", "if yes"])) or
+        any(k in q for k in ["holding any offer", "holding offer", "active offer", "other offer", "offered ctc", "counter offer"])):
         has_offer = personals.get("holding_offer", False)
         if not has_offer:
+            if any(k in q for k in ["lwd", "last working day", "last working date", "amount", "value", "doj"]):
+                return "0" if is_wn else "No active offer / NA (30 days notice period)"
             return "0" if is_wn else "No"
         offered_ctc = personals.get("offered_ctc_lpa", personals.get("expected_ctc_lpa", 0))
         return sanitize_whole_number(offered_ctc, 0, 99) if is_wn else str(offered_ctc)
 
     # 8.9 Both Current & Expected CTC composite question
-    # e.g. "What is your current and expected CTC?", "Please mention your Current CTC & Expected CTC."
-    if any(k in q for k in ["current and expected", "current ctc & expected", "current ctc and expected", "cctc and ectc", "cctc & ectc", "current & expected", "current ctc/expected ctc"]):
-        c_ctc = personals.get("current_ctc_lpa", 0)
-        e_ctc = personals.get("expected_ctc_lpa", 0)
+    # e.g. "What is your current and expected CTC?", "Mention CCTC, ECTC and NP. If serving NP mention LWD"
+    if (("cctc" in q and "ectc" in q) or
+        ("current" in q and "expected" in q and any(k in q for k in ["ctc", "salary", "compensation"])) or
+        any(k in q for k in ["cctc and ectc", "cctc & ectc", "cctc, ectc", "cctc / ectc", "current & expected ctc", "current and expected ctc", "mention cctc"])):
+        c_ctc = personals.get("current_ctc_lpa", 20)
+        e_ctc = personals.get("expected_ctc_lpa", 24)
+        np_days = personals.get("notice_period_days", 30)
         if is_wn:
             return sanitize_whole_number(c_ctc, 0, 99)
+        if any(k in q for k in ["np", "notice", "lwd", "last working"]):
+            return f"Current CTC: {c_ctc} LPA, Expected CTC: {e_ctc} LPA, Notice Period: {np_days} Days (LWD: NA)"
         return f"{c_ctc} LPA / {e_ctc} LPA"
 
     # 9. Current CTC / Fixed Annual / Last Drawn
@@ -882,25 +1141,63 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
         return sanitize_whole_number(e_ctc, 0, 99) if is_wn else str(e_ctc)
 
     # 11. General CTC / Salary
+    # Handle confirmation questions e.g. "Are you comfortable with a salary package of 8 LPA?"
+    if any(k in q for k in [
+        "comfortable with a salary", "comfortable with salary", "comfortable with a package",
+        "comfortable with package", "okay with salary", "ok with salary", "comfortable with the budget",
+        "comfortable with this ctc", "open to package", "okay with a salary", "ok with a salary"
+    ]):
+        return "Yes"
     if "ctc" in q or "salary" in q or "compensation" in q:
         g_ctc = personals.get("expected_ctc_lpa", personals.get("current_ctc_lpa", 0))
         return sanitize_whole_number(g_ctc, 0, 99) if is_wn else str(g_ctc)
 
     # 12. Notice Period & Last Working Day
-    np_days = personals.get("notice_period_days", 30)
-    np_months = personals.get("notice_period_months", max(1, round(int(np_days) / 30)))
-    if any(k in q for k in ["lwd", "last working day", "last working date"]):
+    try:
+        np_days = int(personals.get("notice_period_days", 30))
+    except Exception:
+        np_days = 30
+    raw_months = personals.get("notice_period_months", 1)
+    if isinstance(raw_months, str):
+        m = re.search(r'\d+', raw_months)
+        np_months = int(m.group(0)) if m else max(1, round(np_days / 30))
+    else:
+        try:
+            np_months = int(raw_months) if raw_months else max(1, round(np_days / 30))
+        except Exception:
+            np_months = max(1, round(np_days / 30))
+
+    if any(k in q for k in ["lwd", "last working day", "last working date", "l.w.d"]):
+        serving = bool(personals.get("serving_notice", False))
+        if any(k in q for k in ["mention na", "na if", "if no: na", "write served", "if pending"]):
+            return "NA"
+        if not serving:
+            if is_wn:
+                return str(np_days)
+            if any(k in q for k in ["official notice period", "official notice"]):
+                return f"No. Official Notice Period: {np_days} Days"
+            return "30 Days" if any(w in q for w in ["what is", "how many", "exact"]) and not any(w in q for w in ["date", "serving"]) else "NA (30 days official notice, not serving)"
         return str(np_days) if is_wn else f"{np_days} Days"
-    if any(k in q for k in ["notice period", "notice", "days to join", "how many days", "joining time", "serving notice"]):
+
+    if any(k in q for k in [
+        "notice period", "notice", "days to join", "how many days", "joining time", "serving notice",
+        "how soon can you join", "how soon", "date of joining", "available date of joining",
+        "earliest joining", "joining availability"
+    ]):
         if "month" in q:
             return str(np_months) if is_wn else (f"{np_months} Month" if int(np_months) == 1 else f"{np_months} Months")
         if "day" in q or is_wn:
             return str(np_days)
         return f"{np_days} Days"
 
-    # 13. Education - Marks / Percentage & Career Gaps
-    if any(k in q for k in ["gap", "gaps", "career break", "break in education", "education gap"]):
-        return "No"
+    # 13. Education - Marks / Percentage, Career Gaps & Backlogs
+    # Candidate has ZERO career gaps and ZERO backlogs.
+    if any(k in q for k in ["gap", "gaps", "career break", "break in education", "education gap", "backlog", "backlogs", "arrear", "arrears"]):
+        if any(k in q for k in ["how many months", "how many years", "duration of gap", "gap duration", "months of gap", "years of gap"]):
+            return "0"
+        if any(k in q for k in ["mention reason", "reason for gap", "specify reason", "if yes, please specify", "if yes, please mention"]):
+            return "NA (No career gap)"
+        return "0" if is_wn else "No"
 
     # 13.1 Education - Composite (Year of Passing, Percentage/CGPA)
     # e.g. "10th - SSLC (Year of Passing, Percentage/CGPA)", "Graduation (Year of Passing, Percentage/CGPA)"
@@ -932,13 +1229,18 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
     # 16. Education - Graduation / UG / Bachelor / College / Degree
     candidate_qual = personals.get("highest_qualification", "B.Tech")
     candidate_stream = personals.get("education_stream", "Computer Science & Engineering")
-    if re.search(r'\b(ug|undergraduate|under graduation|bachelor|graduation|graduate|b\.?tech|b\.?e|college)\b', q) or any(k in q for k in ["bachelor", "graduation", "graduate", "btech", "college duration"]):
+    candidate_college = personals.get("college", personals.get("university", "Lovely Professional University"))
+    if any(k in q for k in ["which university", "which college", "name of university", "name of college", "university name", "college name", "university or college", "college / university", "institute name", "name of institute"]):
+        return str(candidate_college)
+    if re.search(r'\b(ug|undergraduate|under graduation|bachelor|graduation|graduate|b\.?tech|b\.e\b|b\.e\.|\bbachelor of engineering\b|college)\b', q) or any(k in q for k in ["bachelor", "graduation", "graduate", "btech", "college duration"]):
         if any(k in q for k in ["duration", "tenure", "years from", "from - to", "range"]):
             return str(personals.get("graduation_years", "2019 - 2023"))
         if any(k in q for k in ["year", "completed", "passing", "passout", "pass out", "batch", "when"]):
             return str(personals.get("graduation_year", "2023"))
         if any(k in q for k in ["stream", "specialization", "branch"]):
             return str(candidate_stream)
+        if any(k in q for k in ["university", "college", "institute"]):
+            return str(candidate_college)
         return str(candidate_qual)
     if any(k in q for k in ["qualification", "degree", "education", "highest education"]):
         return str(candidate_qual)
@@ -960,25 +1262,129 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
             return str(personals.get("is_ex_employee", "No"))
 
     # 18. Registration IDs / Employee IDs
-    if any(k in q for k in ["tcs registration", "ep no", "ep number", "registration-ep"]):
-        return "Not Registered"
+    if any(k in q for k in ["tcs registration", "ep no", "ep number", "registration-ep", "infosys employee id", "wipro emp id", "employee code", "employee id"]):
+        return "NA"
 
     # 19. Current Company / Employer / Organization / Payroll
     if any(k in q for k in ["company", "employer", "organization", "firm", "workplace", "payroll company"]):
         return str(personals.get("current_company", ""))
 
-    # 20. Open-ended / Descriptive / Why are you interested / About yourself
-    if any(k in q for k in ["why are you interested", "why you are interested", "why do you want", "why should we hire", "tell us about", "about yourself", "cover letter", "pitch", "brief summary", "introduce yourself"]):
-        return str(personals.get("resume_headline", ""))
+    # 20. Technical Conceptual & Architectural Screening Questions
+    # e.g. "What is Databricks used for?", "INNER JOIN vs LEFT JOIN", "ADF pipeline failed", "Lakehouse vs Warehouse"
+    if any(k in q for k in ["records are missing", "missing records", "how would you investigate", "source into a target", "source to target missing"]):
+        return "I would reconcile source vs. target record counts, inspect ingestion logs and dead-letter/rejection queues for schema drops or null constraint violations, verify pipeline filter conditions and CDC watermarks, and join on primary keys to pinpoint dropped rows."
 
-    # 21. Location / City / Relocation City
-    if any(k in q for k in ["city", "residing", "relocate", "location", "where do you live"]):
-        if any(q.startswith(w) for w in ["are you", "have you", "do you", "can you", "will you"]) and not any(k in q for k in ["which", "what", "select", "enter", "name"]):
+    if any(k in q for k in ["genai/copilot", "copilot/claude", "applied genai", "claude to data engineering", "ai in data engineering"]):
+        if any(k in q for k in ["describe", "briefly", "use case", "how"]):
+            return "I leverage Copilot/Claude for accelerating PySpark ETL scripting, generating complex SQL transformations, automated unit testing, and optimizing query execution plans."
+        return "Yes"
+
+    if any(k in q for k in ["cloud platform have you worked", "which cloud platform", "cloud platforms used"]):
+        return "AWS (Glue, EMR, Redshift, S3) and Azure (Databricks, ADF)"
+
+    if any(k in q for k in ["on-premises environment", "on-prem environment"]):
+        if any(k in q for k in ["describe", "detail", "role and"]):
+            return "Yes. Designed and optimized on-premises Hadoop/HDFS data ingestion workflows and relational SQL databases, migrating legacy ETL jobs to cloud lakehouse architectures."
+        return "Yes"
+
+    if any(k in q for k in ["hands-on msbi experience", "msbi experience across", "ssis, ssas and power bi"]):
+        return "Developed SSIS packages for data extraction and cleansing, modeled dimensional datasets, and built interactive Power BI executive dashboards with DAX measures and incremental refresh."
+
+    if any(k in q for k in ["on-prem hadoop", "production experience with on-prem hadoop", "hadoop/hdfs"]):
+        return "Maintained HDFS distributed storage, processed large batch datasets using PySpark and MapReduce paradigms with Parquet/ORC formats, and optimized cluster resource utilization."
+
+    if any(k in q for k in ["oracle, sql and data warehousing", "oracle, sql"]):
+        return "Designed Star and Snowflake dimensional schemas, wrote complex PL/SQL procedures, window functions, and indexing strategies, and optimized ETL pipelines loading analytical data warehouses."
+
+    if any(k in q for k in ["inner join", "left join", "difference between inner", "difference between join"]):
+        return "INNER JOIN returns only matching rows from both tables, while LEFT JOIN returns all rows from the left table and matching rows from the right table, with NULLs for non-matches."
+
+    if any(k in q for k in ["databricks used for", "what is databricks", "databricks in data engineering", "dataframe and a table in databricks"]):
+        if "dataframe and a table" in q:
+            return "A DataFrame is an in-memory distributed collection of structured data with Catalyst query optimization, whereas a Delta table is a permanent metastore-cataloged table backed by Delta Lake Parquet files."
+        return "Databricks provides a unified Apache Spark Lakehouse platform for building scalable ETL/ELT data pipelines, Delta Lake ACID transactions, real-time streaming, and collaborative analytics."
+
+    if any(k in q for k in ["adf pipeline failed", "pipeline failed", "pipeline fail"]):
+        return "Check ADF pipeline run monitoring logs and activity error outputs, identify whether failure is due to schema mismatch, source connectivity, or compute timeouts, resolve root cause, and re-run activity."
+
+    if any(k in q for k in ["azure data factory used for", "what is adf", "what is azure data factory"]):
+        return "Azure Data Factory (ADF) is a serverless cloud ETL and data integration service used to build, schedule, and orchestrate automated data pipelines across hybrid and cloud data stores."
+
+    if any(k in q for k in ["azure synapse analytics used for", "what is synapse", "what is azure synapse"]):
+        return "Azure Synapse Analytics is an enterprise analytics platform combining SQL data warehousing (dedicated/serverless pools), Apache Spark big data compute, and data integration pipelines."
+
+    if any(k in q for k in ["fabric lakehouse and a warehouse", "lakehouse and a warehouse", "lakehouse vs warehouse"]):
+        return "A Fabric Lakehouse stores data in Delta Parquet format supporting Spark and SQL for big data analytics, while a Fabric Warehouse provides a relational T-SQL engine optimized for structured reporting."
+
+    if any(k in q for k in ["measure and a calculated column", "calculated column and measure", "calculated column and a measure"]):
+        return "Calculated columns are evaluated during data refresh and stored in memory/RAM, while measures are dynamic DAX aggregations computed on-the-fly based on report filter context with minimal memory footprint."
+
+    if any(k in q for k in ["duplicate records", "remove duplicates", "identify and remove"]):
+        return "Identify duplicates using GROUP BY with HAVING COUNT(*) > 1 or ROW_NUMBER() OVER(PARTITION BY keys ORDER BY timestamp DESC). Remove duplicates using a CTE filtering WHERE row_num = 1 or Delta MERGE."
+
+    if any(k in q for k in ["explain how you have used spark", "pyspark and airflow in data pipelines", "used spark/pyspark and airflow"]):
+        return "Built PySpark ETL pipelines on Databricks/EMR to ingest, cleanse, deduplicate, and transform multi-GB raw batch data into Delta Lake star schema tables, orchestrated via Airflow DAGs with SLA monitoring."
+
+    if any(k in q for k in ["briefly describe any two recent projects", "describe any two recent projects", "recent projects you have worked on", "past projects"]):
+        return "1) Cloud Data Platform & Lakehouse: Designed scalable PySpark and Databricks batch ETL pipelines ingesting multi-source transactional data into Delta Lake/Redshift. 2) Automated Orchestration: Built end-to-end Airflow DAGs with data quality checks and SLA alerting."
+
+    if any(k in q for k in ["top 3 skills", "top skills", "key skills", "primary skills"]):
+        return "PySpark, Databricks, SQL / AWS Data Engineering"
+
+    if any(k in q for k in ["communication level", "english communication"]):
+        return "Excellent"
+
+    if any(k in q for k in ["what role", "role / roles", "roles you are applying", "applying for"]):
+        return "Data Engineer / Senior Data Engineer"
+
+    if any(k in q for k in ["3rd party payroll", "third party payroll", "contract opportunity", "rotational shift", "night shift", "shift work", "immediate joiner", "immediate joiners"]):
+        if any(k in q for k in ["how soon", "when can you"]):
+            return "30 Days (Immediate joining upon discussion)"
+        return "Yes"
+
+    # 20.1 Open-ended / Descriptive / Why are you interested / About yourself
+    if any(k in q for k in ["why are you interested", "why you are interested", "why do you want", "why should we hire", "tell us about", "about yourself", "cover letter", "pitch", "brief summary", "introduce yourself", "good fit for you"]):
+        if any(k in q for k in ["good fit", "why should we hire", "why do you want"]):
+            return "With 3.5+ years of hands-on experience in PySpark, Databricks, AWS/Azure, SQL, and data pipeline architecture, my technical background strongly aligns with this role."
+        return str(personals.get("resume_headline", "Data Engineer with 3.5+ years of experience in PySpark, Databricks, SQL, AWS, and cloud data platforms."))
+
+    # 21. Location / City / Relocation City / Commute
+    loc_tokens = ["city", "residing", "relocate", "relocating", "relocation", "location", "locations", "where do you live", "commute", "based out of", "willing to relocate"]
+    if any(k in q for k in loc_tokens):
+        # A. Questions asking for affirmative readiness/comfort/relocation willingness
+        if (any(q.startswith(w) for w in ["are you", "have you", "do you", "can you", "will you", "would you", "is there", "did you"]) or
+            any(k in q for k in ["willing", "comfortable", "ready to", "open to", "agree", "confirm", "mandatory", "ok to", "okay with", "fine with", "hybrid mode", "wfo", "5 days", "work from office", "deployed at", "deployed to", "client location", "will be on the payroll"])):
+            if not any(k in q for k in ["which", "what is your", "enter your", "mention your current", "what city", "name of city", "select the city", "select city", "choose the city"]):
+                return "Yes"
+
+        # B. Both current and preferred location composite
+        if ("current" in q and any(k in q for k in ["preferred", "prefered", "desired", "hometown", "native", "target"])):
+            if "hometown" in q or "native" in q:
+                return "Current: Gurugram, Hometown: Patna / Delhi NCR"
+            return "Current: Gurugram, Preferred: Gurugram, Bengaluru, Hyderabad, Pune, Mumbai, Noida"
+
+        # C. Preferred / Desired locations or Which locations are you willing to relocate to
+        if any(k in q for k in ["preferred", "prefered", "desired", "target location", "willing to relocate to", "locations are you willing", "select the city", "which city", "which location"]):
+            tech_hubs = ["Bengaluru", "Hyderabad", "Pune", "Mumbai", "Gurugram", "Noida", "Delhi NCR"]
+            matched_hubs = [hub for hub in tech_hubs if hub.lower() in q]
+            if matched_hubs:
+                return ", ".join(matched_hubs)
+            if any(k in q for k in ["any two", "any 2", "mention two", "mention 2", "up to 2", "max 2", "two preferred", "2 preferred"]):
+                return "Gurugram, Bengaluru"
+            if any(k in q for k in ["any one", "any 1", "mention one", "mention 1", "up to 1", "single"]):
+                return "Gurugram"
+            return ", ".join(tech_hubs[:4])
+
+        # D. Apply only if location is X
+        if "apply only if" in q:
+            for city in ["bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "gurgaon", "gurugram", "noida", "delhi"]:
+                if city in q:
+                    return f"{city.capitalize()} (Open for immediate relocation)"
             return "Yes"
-        locs = personals.get("target_locations", [])
-        if "preferred" in q or "desired" in q:
-            return ", ".join(locs) if locs else str(personals.get("current_city", ""))
-        return str(personals.get("current_city", ""))
+
+        # E. Explicit question for Current Location only
+        return str(personals.get("current_city", "Gurugram"))
+
     if any(k in q for k in ["preferred location", "preferred city", "desired location"]):
         locs = personals.get("target_locations", [])
         return ", ".join(locs) if locs else str(personals.get("current_city", ""))
@@ -991,7 +1397,21 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
             role = search_terms[0] if search_terms else "Software Engineer"
         return str(role)
 
+    # 22.1 Candidate Profile: Full Name, Gender, Marital Status, Languages
+    if any(k in q for k in ["full name", "your name", "candidate name", "first name", "name of candidate", "mention your name"]):
+        return str(personals.get("full_name", "Ankit Kumar"))
+    if any(k in q for k in ["gender", "sex"]):
+        return str(personals.get("gender", "Male"))
+    if any(k in q for k in ["marital status", "marital"]):
+        return str(personals.get("marital_status", "Single"))
+    if any(k in q for k in ["nationality", "citizenship", "visa type", "visa"]):
+        return "Citizen / NA" if is_wn else str(personals.get("nationality", "Indian"))
+    if any(k in q for k in ["languages known", "languages", "language"]):
+        return str(personals.get("languages", "English, Hindi"))
+
     # 23. Contact Details
+    if any(k in q for k in ["country code", "isd code", "dial code", "mobile prefix", "number prefix", "country prefix", "pre-fix"]):
+        return str(personals.get("country_code", "+91"))
     if any(k in q for k in ["phone", "mobile", "contact number", "whatsapp"]):
         return str(personals.get("phone", ""))
     if "email" in q:
@@ -1005,21 +1425,27 @@ def resolve_text_question(question: str, personals: dict, skills_exp: dict, whol
 
     # 24. Reason for job change
     if any(k in q for k in ["reason for change", "reason for job change", "why are you looking"]):
-        return "Career growth and technical opportunities"
+        return "Career growth, technical learning, and working with modern data engineering architectures."
 
     # 25. General Affirmative / Declarative (Yes/No)
     # (Since quantitative/experience/ID questions are handled above, this now safely handles real yes/no questions)
-    if any(q.startswith(w) for w in ["are you", "have you", "do you", "do have", "can you", "will you", "would you", "is there", "did you"]) or any(k in q for k in ["willing", "comfortable", "ready", "open to", "agree", "confirm"]):
+    if (any(q.startswith(w) for w in ["are you", "have you", "do you", "do have", "can you", "will you", "would you", "is there", "did you", "should", "could"]) or
+        any(k in q for k in ["are you okay", "are you ok", "are you comfortable", "are you interested", "are you willing", "are you ready", "are you open",
+                            "willing", "comfortable", "ready", "open to", "agree", "confirm", "fine for", "fine with", "okay with", "ok with", "interested?"])):
         if any(neg in q for neg in [
             "ex-", "former employee", "past employee", "criminal", "convicted", "fired", "terminated",
             "worked in / applied", "worked earlier", "applied earlier", "worked before", "applied before",
             "previously worked", "previously applied", "previously employed", "cooling off", "cooling-off",
-            "worked with us", "worked for us", "military", "veteran", "armed forces"
+            "worked with us", "worked for us", "military", "veteran", "armed forces",
+            "backlog", "backlogs", "arrear", "arrears", "disciplinary", "court case", "police case",
+            "education gap", "career gap", "gap in education", "gap in career"
         ]):
             return "No"
         return "Yes"
 
     # 26. Absolute Fallback
+    if not is_wn and any(w in q for w in ["why", "how", "what", "describe", "explain", "detail", "tell", "which", "summary", "about", "project"]):
+        return str(personals.get("resume_headline", "Data Engineer with 3.5+ years of experience in PySpark, Databricks, SQL, AWS, and cloud data platforms."))
     exp = personals.get("total_experience_years", 3.5)
     return sanitize_whole_number(exp, 0, 99) if is_wn else str(exp)
 
@@ -1358,16 +1784,71 @@ def handle_drawer_checkboxes(driver: WebDriver, drawer, question: str, personals
                         if lbl_low == "yes" or lbl_low.startswith("yes"):
                             should_check = True
                 else:
-                    # Multi-select options (cities, skills, terms)
-                    if any(k in q_low for k in ["location", "locations", "city", "cities", "residing", "relocate"]):
+                    # Multi-select options (cities, skills, age, notice, terms)
+                    if any(k in q_low for k in ["what is your age", "age criteria", "age group", "age bracket", "how old", "your age", "age in years"]):
+                        dob = personals.get("dob", "15/08/1999")
+                        cand_age = 27
+                        try:
+                            parts = [int(p) for p in re.findall(r'\d+', dob)]
+                            if len(parts) >= 3:
+                                birth_year = parts[2] if parts[2] > 1000 else (parts[0] if parts[0] > 1000 else 1999)
+                                cand_age = max(18, 2026 - birth_year)
+                        except Exception:
+                            pass
+
+                        m_range = re.search(r'(\d+)\s*(?:-|to)\s*(\d+)', lbl_low)
+                        m_lt = re.search(r'(?:<|less\s+than|below)\s*(\d+)', lbl_low)
+                        m_gt = re.search(r'(?:>|more\s+than|above)\s*(\d+)', lbl_low)
+                        if m_range:
+                            low, high = int(m_range.group(1)), int(m_range.group(2))
+                            if low <= cand_age <= high:
+                                should_check = True
+                        elif m_lt:
+                            if cand_age < int(m_lt.group(1)):
+                                should_check = True
+                        elif m_gt:
+                            if cand_age > int(m_gt.group(1)):
+                                should_check = True
+                        elif str(cand_age) in lbl_low:
+                            should_check = True
+
+                    elif any(k in q_low for k in ["notice period", "notice", "days to join", "joining time"]):
+                        if any(np in lbl_low for np in ["30 days", "1 month", "immediate", "15 days", "serving notice", "30"]):
+                            should_check = True
+
+                    elif any(k in q_low for k in ["total experience", "overall experience", "how many years of experience"]) and not any(k in q_low for k in ["python", "sql", "aws", "spark", "snowflake", "dbt"]):
+                        m_range = re.search(r'(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)', lbl_low)
+                        if m_range:
+                            low, high = float(m_range.group(1)), float(m_range.group(2))
+                            if low <= 3.5 <= high:
+                                should_check = True
+                        elif any(ex in lbl_low for ex in ["3.5", "3-5", "1-4", "3 to 5"]):
+                            should_check = True
+
+                    elif any(k in q_low for k in ["location", "locations", "city", "cities", "residing", "relocate"]):
                         preferred_locs = [l.lower() for l in personals.get("target_locations", [])] + [
                             "bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "delhi", "noida", "gurgaon", "gurugram"
                         ]
-                        if not lbl_low or any(loc in lbl_low for loc in preferred_locs):
+                        if not any(neg in lbl_low for neg in ["none", "other", "not willing", "cannot", "no"]):
+                            if not lbl_low or any(loc in lbl_low for loc in preferred_locs):
+                                should_check = True
+
+                    elif any(k in q_low for k in ["gap", "gaps", "career gap", "break"]):
+                        if any(pos in lbl_low for pos in ["none of the above", "no gap", "not much gap", "0", "na", "no career gap", "never"]):
                             should_check = True
+
+                    elif any(k in q_low for k in ["skill", "skills", "technologies", "tools", "competencies"]):
+                        cand_skills = list(skills_exp.keys()) + [
+                            "python", "sql", "aws", "pyspark", "spark", "databricks", "etl", "snowflake", "azure", "airflow",
+                            "kafka", "docker", "redshift", "big data", "data pipeline", "data warehouse", "git"
+                        ]
+                        if any(re.search(r'\b' + re.escape(s) + r'\b', lbl_low) for s in cand_skills):
+                            should_check = True
+
                     else:
-                        # Skills or general positive options
-                        should_check = True
+                        # General positive options (excluding negatives / skips / gaps)
+                        if not any(neg in lbl_low for neg in ["none", "skip", "no", "not applicable", "other", "gap", "break", "arrear", "backlog"]):
+                            should_check = True
 
                 if should_check:
                     try:
@@ -1440,7 +1921,25 @@ def handle_drawer_checkboxes(driver: WebDriver, drawer, question: str, personals
                             if t_low == "yes" or t_low.startswith("yes"):
                                 should_click = True
                     else:
-                        should_click = True
+                        if any(k in q_low for k in ["gap", "gaps", "career gap", "break"]):
+                            if any(pos in t_low for pos in ["none of the above", "no gap", "not much gap", "0", "na", "no career gap", "never"]):
+                                should_click = True
+                        elif any(k in q_low for k in ["skill", "skills", "technologies", "tools"]):
+                            cand_skills = list(skills_exp.keys()) + [
+                                "python", "sql", "aws", "pyspark", "spark", "databricks", "etl", "snowflake", "azure", "airflow"
+                            ]
+                            if any(re.search(r'\b' + re.escape(s) + r'\b', t_low) for s in cand_skills):
+                                should_click = True
+                        elif any(k in q_low for k in ["location", "locations", "city", "cities", "residing", "relocate"]):
+                            preferred_locs = [l.lower() for l in personals.get("target_locations", [])] + [
+                                "bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "delhi", "noida", "gurgaon", "gurugram"
+                            ]
+                            if not any(neg in t_low for neg in ["none", "other", "not willing", "cannot", "no"]):
+                                if any(loc in t_low for loc in preferred_locs):
+                                    should_click = True
+                        else:
+                            if not any(neg in t_low for neg in ["none", "skip", "no", "not applicable", "other", "gap", "break", "arrear", "backlog"]):
+                                should_click = True
 
                     if should_click:
                         try:
@@ -1457,21 +1956,30 @@ def handle_drawer_checkboxes(driver: WebDriver, drawer, question: str, personals
                     logger.info(f"  -> Selected custom checkbox options: {selected_custom}")
 
         # 3. Look for multi-select location chips (excluding skips)
+        # CRITICAL: If options contain Yes/No or single-choice radios, DO NOT handle here.
+        # Let handle_naukri_chatbot_drawer proceed to resolve_chip_choice for single affirmative selection!
         if not checked_any:
-            is_multi_loc = any(k in q_low for k in ["location", "locations", "cities", "city", "multiple", "available location", "work location", "pick"])
-            if is_multi_loc:
-                valid_chips = get_valid_chips(drawer)
-                if len(valid_chips) > 1:
-                    logger.info(f"  -> Multi-location question detected: selecting available location chips...")
+            valid_chips = get_valid_chips(drawer)
+            chip_texts = [(c.text or c.get_attribute("innerText") or "").strip().lower() for c in valid_chips]
+            has_yn = any(t in ["yes", "no"] or t.startswith("yes") or t.startswith("no") for t in chip_texts)
+            if not has_yn and len(valid_chips) > 1:
+                is_multi_loc = any(k in q_low for k in ["location", "locations", "cities", "city", "multiple", "available location", "work location", "pick", "select the city"])
+                if is_multi_loc:
+                    logger.info(f"  -> Multi-location chip question detected: selecting candidate's preferred location chips...")
+                    preferred_cities = [
+                        "gurgaon", "gurugram", "noida", "delhi", "bengaluru", "bangalore", "hyderabad", "pune", "mumbai"
+                    ]
                     for chip in valid_chips:
-                        try:
-                            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", chip)
-                            time.sleep(0.15)
-                            driver.execute_script("arguments[0].click();", chip)
-                            checked_any = True
-                            time.sleep(0.15)
-                        except Exception:
-                            pass
+                        txt = (chip.text or chip.get_attribute("innerText") or "").strip().lower()
+                        if any(c in txt for c in preferred_cities) and not any(neg in txt for neg in ["none", "other", "not willing", "cannot", "no"]):
+                            try:
+                                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", chip)
+                                time.sleep(0.15)
+                                driver.execute_script("arguments[0].click();", chip)
+                                checked_any = True
+                                time.sleep(0.15)
+                            except Exception:
+                                pass
 
         if checked_any:
             record_screening_question(
@@ -1954,9 +2462,21 @@ def handle_form_questionnaire(driver: WebDriver, drawer, personals: dict, skills
             target_radio = None
             for r in group:
                 lbl_text = get_label_for_radio(r)
-                if any(w in lbl_text.lower() for w in ["yes", "agree", "immediate", "1 month", "30"]):
-                    target_radio = r
-                    break
+                val_text = (r.get_attribute("value") or "").lower()
+                combined = (lbl_text + " " + val_text).lower()
+                if any(w in combined for w in ["yes", "agree", "immediate", "1 month", "30", "ready", "willing", "relocate", "confirm"]):
+                    if not any(neg in combined for neg in ["no", "not willing", "cannot", "unable", "disagree"]):
+                        target_radio = r
+                        break
+            if not target_radio:
+                # Prefer any radio that isn't explicitly 'No' / negative
+                for r in group:
+                    lbl_text = get_label_for_radio(r)
+                    val_text = (r.get_attribute("value") or "").lower()
+                    combined = (lbl_text + " " + val_text).lower()
+                    if not any(neg in combined for neg in ["no", "not", "none", "never", "disagree"]):
+                        target_radio = r
+                        break
             if not target_radio and group:
                 target_radio = group[0]
 
@@ -2172,7 +2692,7 @@ def handle_naukri_chatbot_drawer(driver: WebDriver, config: dict, max_steps: int
 
         # A. Handle Clickable Chips / Radio Buttons / Quick-Replies
         if visible_chips:
-            target_chip = resolve_chip_choice(current_question, visible_chips, personals)
+            target_chip = resolve_chip_choice(current_question, visible_chips, personals, skills_exp=skills_exp)
             if target_chip:
                 chip_txt = (target_chip.text or target_chip.get_attribute("innerText") or "").strip()
                 action_key = f"chip_{current_question}_{chip_txt}"
@@ -2198,28 +2718,66 @@ def handle_naukri_chatbot_drawer(driver: WebDriver, config: dict, max_steps: int
                     try:
                         driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", target_chip)
                         time.sleep(0.3)
-                        driver.execute_script("arguments[0].click();", target_chip)
 
-                        # Also ensure radio input itself is checked if present
+                        # Locate the associated single radio input (if any) BEFORE clicking
+                        radio_elem = None
                         try:
-                            radios = target_chip.find_elements(
-                                By.XPATH,
-                                ".//input[@type='radio'] | "
-                                "./preceding-sibling::input[@type='radio'] | "
-                                "./ancestor::div[contains(@class, 'ssrc__radio-btn-container') or contains(@class, 'radio-btn') or contains(@class, 'radio')]//input[@type='radio']"
-                            )
-                            for r in radios:
-                                driver.execute_script("""
-                                    const r = arguments[0];
-                                    try { r.click(); } catch(e){}
-                                    r.checked = true;
-                                    r.dispatchEvent(new Event('change', { bubbles: true }));
-                                    r.dispatchEvent(new Event('input', { bubbles: true }));
-                                """, r)
+                            tag = (target_chip.tag_name or "").lower()
+                            if tag == "input" and target_chip.get_attribute("type") == "radio":
+                                radio_elem = target_chip
+                            else:
+                                child_r = target_chip.find_elements(By.XPATH, ".//input[@type='radio']")
+                                if child_r:
+                                    radio_elem = child_r[0]
+                                elif tag == "label" and target_chip.get_attribute("for"):
+                                    for_id = target_chip.get_attribute("for")
+                                    matching_inputs = drawer.find_elements(By.ID, for_id)
+                                    if matching_inputs:
+                                        radio_elem = matching_inputs[0]
+                                else:
+                                    sibling_r = target_chip.find_elements(
+                                        By.XPATH,
+                                        "./preceding-sibling::input[@type='radio'][1] | ./following-sibling::input[@type='radio'][1]"
+                                    )
+                                    if sibling_r:
+                                        radio_elem = sibling_r[0]
+                                    else:
+                                        item_r = target_chip.find_elements(
+                                            By.XPATH,
+                                            "./ancestor::div[contains(@class, 'ssrc__radio-btn') or contains(@class, 'radio-item') or contains(@class, 'radio_item') or contains(@class, 'radioItem') or self::li][1]//input[@type='radio']"
+                                        )
+                                        if item_r:
+                                            radio_elem = item_r[0]
                         except Exception:
-                            pass
+                            radio_elem = None
 
-                        # Unblock disabled state on send button container if present
+                        # Prefer native trusted click so React controlled radio/chip state updates reliably.
+                        # On retry (repeat_count == 1), try clicking radio_elem directly if available.
+                        click_target = radio_elem if (repeat_count >= 1 and radio_elem is not None) else target_chip
+                        try:
+                            click_target.click()
+                        except Exception:
+                            driver.execute_script("arguments[0].click();", click_target)
+                        time.sleep(0.25)
+
+                        # Only trigger radio_elem if it exists and is STILL not selected after clicking target_chip
+                        if radio_elem is not None:
+                            try:
+                                if not radio_elem.is_selected():
+                                    try:
+                                        radio_elem.click()
+                                    except Exception:
+                                        driver.execute_script("""
+                                            const r = arguments[0];
+                                            try { r.click(); } catch(e){}
+                                            r.checked = true;
+                                            r.dispatchEvent(new Event('change', { bubbles: true }));
+                                            r.dispatchEvent(new Event('input', { bubbles: true }));
+                                        """, radio_elem)
+                            except Exception:
+                                pass
+
+                        # Unblock disabled state on send button container only as fallback after real click
                         driver.execute_script("""
                             var sendDiv = arguments[0].querySelector('.send');
                             if (sendDiv) { sendDiv.classList.remove('disabled'); }
@@ -2232,15 +2790,18 @@ def handle_naukri_chatbot_drawer(driver: WebDriver, config: dict, max_steps: int
                             btn_label = (send_btn.text or "Save").strip()
                             logger.info(f"  -> Clicking '{btn_label}' button...")
                             try:
-                                driver.execute_script("""
-                                    const d = arguments[0];
-                                    const btn = arguments[1];
-                                    const sendDiv = d.querySelector('.send');
-                                    if (sendDiv) { sendDiv.classList.remove('disabled'); }
-                                    btn.click();
-                                """, drawer, send_btn)
+                                send_btn.click()
                             except Exception:
-                                driver.execute_script("arguments[0].click();", send_btn)
+                                try:
+                                    driver.execute_script("""
+                                        const d = arguments[0];
+                                        const btn = arguments[1];
+                                        const sendDiv = d.querySelector('.send');
+                                        if (sendDiv) { sendDiv.classList.remove('disabled'); }
+                                        btn.click();
+                                    """, drawer, send_btn)
+                                except Exception:
+                                    driver.execute_script("arguments[0].click();", send_btn)
 
                         answered = True
                         questions_answered_count += 1

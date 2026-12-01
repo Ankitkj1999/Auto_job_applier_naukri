@@ -192,6 +192,7 @@ def _find_nvite_action_button(root, is_driver: bool = True):
     try:
         invite_btns = root.find_elements(
             By.XPATH,
+            ".//div[contains(@class, 'action-buttons')]//button | "
             ".//button[contains(translate(., 'INTERESTED', 'interested'), 'interested')] | "
             ".//button[contains(translate(., 'APPLY', 'apply'), 'apply')] | "
             ".//button[contains(translate(., 'ACCEPT', 'accept'), 'accept')] | "
@@ -199,6 +200,7 @@ def _find_nvite_action_button(root, is_driver: bool = True):
             ".//a[contains(translate(., 'INTERESTED', 'interested'), 'interested')]"
         ) if not is_driver else root.find_elements(
             By.XPATH,
+            "//div[contains(@class, 'job-head-section')]//div[contains(@class, 'action-buttons')]//button | "
             "//button[contains(translate(., 'INTERESTED', 'interested'), 'interested')] | "
             "//button[contains(translate(., 'APPLY', 'apply'), 'apply')] | "
             "//button[contains(translate(., 'ACCEPT', 'accept'), 'accept')] | "
@@ -233,6 +235,7 @@ def _scrape_nvite_detail_metadata(driver: WebDriver, title: str = "Recruiter Inv
     if not title or title == "Recruiter Invited Role":
         title_elems = driver.find_elements(
             By.XPATH,
+            "//div[contains(@class, 'job-head-section')]//span[contains(@class, 'title')] | "
             "//h1[contains(@class, 'title') or contains(@class, 'jd-header-title')] | "
             "//*[contains(@class, 'styles_jd-header-title')] | //h1"
         )
@@ -245,6 +248,7 @@ def _scrape_nvite_detail_metadata(driver: WebDriver, title: str = "Recruiter Inv
     if not company or company == "Unknown Company":
         comp_elems = driver.find_elements(
             By.XPATH,
+            "//div[contains(@class, 'job-head-section')]//span[contains(@class, 'company-name')] | "
             "//div[contains(@class, 'company-name') or contains(@class, 'styles_company-name')] | "
             "//*[contains(@class, 'jd-header-comp-name')]//a | //a[contains(@class, 'comp-name')]"
         )
@@ -390,6 +394,8 @@ def _apply_to_opened_nvite_page(
 def _find_nvite_inbox_cards(driver: WebDriver) -> list:
     """Locates recruiter invite / NVite cards on Naukri's /mnjuser/inbox page."""
     card_xpaths = [
+        "//div[contains(@class, 'inbox-company-card')]",
+        "//div[contains(@class, 'inbox-card-wrapper')]//div[contains(@class, 'card')]",
         "//article[contains(@class, 'jobTuple')]",
         "//div[contains(@class, 'srp-jobtuple-wrapper') or contains(@class, 'cust-job-tuple')]",
         "//div[contains(@class, 'nvite-card') or contains(@class, 'invite-card') or contains(@class, 'inbox-tuple') or contains(@class, 'mail-tuple') or contains(@class, 'msg-tuple')]",
@@ -427,7 +433,13 @@ def _extract_nvite_card_info(card) -> dict:
     company = ""
     exp_str = ""
     job_loc = ""
-    job_id = card.get_attribute("data-job-id") or ""
+    job_id = (
+        card.get_attribute("data-job-id")
+        or card.get_attribute("data-mailid")
+        or card.get_attribute("data-uniqueid")
+        or card.get_attribute("data-messageid")
+        or ""
+    )
     job_url = ""
 
     try:
@@ -463,7 +475,9 @@ def _extract_nvite_card_info(card) -> dict:
                 continue
 
     for xp in [
-        ".//*[contains(@class, 'comp-name') or contains(@class, 'company') or contains(@class, 'subTitle')]",
+        ".//span[contains(@class, 'comp-name')]",
+        ".//*[contains(@class, 'comp-name') or contains(@class, 'company-name') or contains(@class, 'subTitle')]",
+        ".//*[contains(@class, 'company')]",
     ]:
         try:
             elems = card.find_elements(By.XPATH, xp)
@@ -571,14 +585,21 @@ def process_nvite_inbox(
                 job_loc = info["job_loc"]
                 exp_str = info["exp_str"]
                 card_text_low = info["card_text"].lower()
+                has_applied_tag = False
+                try:
+                    tag_elems = card.find_elements(By.XPATH, ".//div[contains(@class, 'tags-wrap')]//*")
+                    has_applied_tag = any("applied" in (te.text or "").strip().lower() for te in tag_elems)
+                except Exception:
+                    pass
 
                 dedup_id = _make_nvite_dedup_id(job_id, title, company)
                 if (
-                    (job_id and job_id in applied_set)
+                    has_applied_tag
+                    or (job_id and job_id in applied_set)
                     or (job_url and job_url in applied_set)
                     or (dedup_id and dedup_id in applied_set)
                     or "already applied" in card_text_low
-                    or re.search(r'\bapplied\b', card_text_low)
+                    or re.search(r'(?:^|\n)\s*applied\s*(?:\n|$)', card_text_low)
                 ):
                     logger.info(f"  [NVite Skip] Already applied: \"{title}\" at \"{company}\"")
                     continue

@@ -2981,6 +2981,154 @@ def test_chatbot_find_drawer_button_prefers_enabled_last_and_native_chip_click()
     assert chosen.disabled is False
 
 
+def test_process_nvite_inbox_real_split_pane_dom(tmp_path, monkeypatch):
+    import job_applier
+    import profile_booster
+    from profile_booster import process_nvite_inbox
+
+    monkeypatch.setattr(job_applier, "APPLIED_JOBS_CSV", str(tmp_path / "applied_jobs.csv"))
+    monkeypatch.setattr(profile_booster.time, "sleep", lambda *_: None)
+
+    class MockNode:
+        def __init__(self, text="", cls=""):
+            self.text = text
+            self.cls = cls
+
+        def is_displayed(self):
+            return True
+
+        def get_attribute(self, attr):
+            return self.cls if attr == "class" else ""
+
+    class MockActionBtn:
+        def __init__(self, text="Apply", cls="", card_ref=None):
+            self.text = text
+            self.cls = cls
+            self.clicked = False
+            self.card_ref = card_ref
+
+        def is_displayed(self):
+            return True
+
+        def get_attribute(self, attr):
+            return self.cls if attr == "class" else ""
+
+        def click(self):
+            self.clicked = True
+            self.text = "Applied"
+            self.cls = "applied-btn"
+            if self.card_ref is not None:
+                self.card_ref.applied = True
+
+    class MockSplitInboxCard:
+        def __init__(self, mailid, title, company, exp, loc, applied=False, driver_ref=None):
+            self.mailid = mailid
+            self.title = title
+            self.company = company
+            self.exp = exp
+            self.loc = loc
+            self.applied = applied
+            self.driver_ref = driver_ref
+            self.action_btn = MockActionBtn(
+                text="Applied" if applied else "Apply",
+                cls="applied-btn" if applied else "apply-btn",
+                card_ref=self,
+            )
+
+        @property
+        def text(self):
+            parts = [self.title, self.loc, self.exp, self.company]
+            if self.applied:
+                parts.append("Applied")
+            return "\n".join(parts)
+
+        def is_displayed(self):
+            return True
+
+        def get_attribute(self, attr):
+            if attr == "data-mailid":
+                return self.mailid
+            if attr == "class":
+                return "card inbox-company-card"
+            return ""
+
+        def click(self):
+            if self.driver_ref is not None:
+                self.driver_ref.selected_card = self
+
+        def find_elements(self, by, val):
+            if "tags-wrap" in val:
+                return [MockNode("Applied")] if self.applied else []
+            if "comp-name" in val:
+                return [MockNode(self.company)]
+            if "title" in val:
+                return [MockNode(self.title)]
+            if "loc" in val:
+                return [MockNode(self.loc)]
+            return []
+
+    class MockSplitPaneDriver:
+        def __init__(self):
+            self.current_url = "https://www.naukri.com/mnjuser/inbox"
+            self.current_window_handle = "main"
+            self.window_handles = ["main"]
+            self.page_source = ""
+            self.cards = [
+                MockSplitInboxCard("mail_shl", "Senior Data Engineer", "SHL", "4 - 7 Years", "Gurugram", applied=True, driver_ref=self),
+                MockSplitInboxCard("mail_dig", "Databricks Data Engineer", "Diggibyte Technologies", "3 - 5 Years", "Bengaluru", applied=False, driver_ref=self),
+                MockSplitInboxCard("mail_hcl", "Data Engineer", "HCLTech", "6 - 11 Years", "Hyderabad", applied=False, driver_ref=self),
+                MockSplitInboxCard("mail_ai", "AI Engineer - Claude", "Datazymes Analytics", "2 - 4 Years", "Bengaluru", applied=False, driver_ref=self),
+            ]
+            self.selected_card = self.cards[0]
+
+        def get(self, url):
+            self.current_url = url
+
+        def find_elements(self, by, val):
+            if "inbox-company-card" in val:
+                return self.cards
+            if "job-head-section" in val and "action-buttons" in val:
+                return [self.selected_card.action_btn]
+            if "job-head-section" in val and "title" in val:
+                return [MockNode(self.selected_card.title)]
+            if "job-head-section" in val and "company-name" in val:
+                return [MockNode(self.selected_card.company)]
+            if "apply" in val.lower() and not self.selected_card.applied:
+                return [self.selected_card.action_btn]
+            return []
+
+        def find_element(self, by, val):
+            raise Exception("no id")
+
+        def execute_script(self, script, *args):
+            if args and "click" in script.lower() and hasattr(args[0], "click"):
+                args[0].click()
+
+    driver = MockSplitPaneDriver()
+    config = {
+        "personals": {"total_experience_years": 3.5},
+        "search": {
+            "min_experience": 1,
+            "max_experience": 5,
+            "max_experience_stretch": 1.0,
+            "title_mandatory_words": ["data engineer", "databricks"],
+            "title_bad_words": ["QA", "Lead", "Data Scientist"],
+            "locations": ["Gurgaon", "Noida"],
+        },
+        "settings": {"pause_between_applications_sec": 0},
+    }
+
+    applied_list = []
+    count = process_nvite_inbox(driver, config=config, applied_in_run=applied_list)
+    assert count == 2
+    assert driver.cards[0].action_btn.clicked is False  # Already applied SHL skipped
+    assert driver.cards[1].action_btn.clicked is True   # Diggibyte applied
+    assert driver.cards[2].action_btn.clicked is True   # HCLTech 6-11 Yrs applied (exp exception)
+    assert driver.cards[3].action_btn.clicked is False  # AI Engineer - Claude skipped
+    assert {j["company"] for j in applied_list} == {"Diggibyte Technologies", "HCLTech"}
+
+
+
 
 
 

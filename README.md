@@ -85,6 +85,7 @@ You can run specific routines directly from the CLI or shell script:
 | `./start.sh apply` or `python main.py apply` | **Auto-Apply to Jobs**: Native Neo Agent + Search & Apply |
 | `./start.sh agent` or `python main.py agent` | Dedicated AI Job Agent Auto-Apply |
 | `./start.sh insights` or `python main.py insights` | Builds/refreshes the self-contained `insights.html` dashboard & syncs tracker |
+| `./start.sh skills` or `python3 skill_analyzer.py` | **Tech Skills Market Analysis**: Multi-source frequency report across searches, jobs & questions |
 
 ---
 
@@ -175,6 +176,37 @@ crontab -e
 Add the following line:
 ```cron
 0 9 * * 1-5 /path/to/Auto_job_applier_naukri/start.sh boost >> /path/to/Auto_job_applier_naukri/cron.log 2>&1
+```
+
+---
+
+## 📊 Career Analytics & Skills Intelligence Engine (DuckDB)
+
+Both Naukri and LinkedIn repositories now share a **symmetric data pipeline and analytical querying engine** powered by embedded DuckDB:
+
+```bash
+# 1. Executive Summary & KPIs
+./start.sh insights
+# Or directly:
+python query_insights.py --summary
+
+# 2. Tech Skills Demand (Top 25 across categories)
+python query_insights.py --skills --top 25
+
+# 3. Filter by Category & Source
+python query_insights.py --skills --category "cloud" --source all
+python query_insights.py --skills --category "warehouses"
+python query_insights.py --skills --category "open table"
+
+# 4. Side-by-Side Platform Comparison (Naukri vs LinkedIn)
+python query_insights.py --compare
+
+# 5. Ad-hoc SQL Queries on DuckDB
+python query_insights.py --sql "SELECT clean_company, count(*) FROM applied_jobs GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+
+# 6. Generate Markdown Intelligence Report & Dashboard
+python query_insights.py --report
+python query_insights.py --dashboard
 ```
 
 ---

@@ -88,24 +88,35 @@ def main():
         print("  3) Full Profile Booster (Resume sync & recruiter actions)")
         print("  4) Auto-Apply to Jobs (AI Agent + Search Apply)")
         print("  5) Analytics Dashboard (Generate insights.html & tracker)")
-        print("  6) Exit")
-        choice = input("\nEnter choice [1-6] (default 1): ").strip() or "1"
+        print("  6) Tech Skills Market Analysis & Query Insights (DuckDB)")
+        print("  7) Exit")
+        choice = input("\nEnter choice [1-7] (default 1): ").strip() or "1"
     else:
         if "quick" in arg or "headline" in arg:
             choice = "2"
         elif "boost" in arg or "refresh" in arg:
             choice = "3"
         elif "agent" in arg or "neo" in arg:
-            choice = "7"
+            choice = "agent"
         elif "apply" in arg:
             choice = "4"
         elif "tracker" in arg or "external" in arg or "insight" in arg or "dashboard" in arg or "html" in arg:
             choice = "5"
+        elif "skill" in arg or "tech" in arg or "keyword" in arg or "query" in arg:
+            choice = "6"
         else:
             choice = "1"
 
-    if choice in ["6", "8", "exit", "q"]:
+    if choice in ["7", "exit", "q"]:
         print("Exiting.")
+        return
+
+    if choice == "6":
+        from skill_analyzer import SkillAnalyzer
+        analyzer = SkillAnalyzer()
+        results = analyzer.run_full_analysis()
+        print(analyzer.format_table(results))
+        print(analyzer.format_summary(results))
         return
 
     if choice == "5":
@@ -133,7 +144,7 @@ def main():
 
     settings = config.get("settings", {})
     profile_dir = settings.get("chrome_profile_dir", "~/.naukri-bot-profile")
-    headless = settings.get("headless", False)
+    headless = any(arg in sys.argv for arg in ["--headless", "-headless", "headless"]) or settings.get("headless", False)
 
     logger.info("Initializing browser with dedicated profile...")
     driver = get_chrome_driver(profile_dir=profile_dir, headless=headless)
@@ -146,7 +157,7 @@ def main():
         elif choice in ["1", "3"]:
             boost_profile(driver, config)
 
-        if choice == "7":
+        if choice == "agent":
             # Dedicated run of Naukri Native Job Agent (Neo)
             agent_applied = 0
             try:

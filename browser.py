@@ -3,6 +3,10 @@ import sys
 import time
 import random
 import logging
+import glob
+import shutil
+import subprocess
+import re
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
@@ -14,6 +18,165 @@ from webdriver_manager.chrome import ChromeDriverManager
 logger = logging.getLogger("NaukriBot")
 
 
+def cleanup_stale_profile_locks(profile_dir: str) -> bool:
+    """
+    Cleans up stale Chrome singleton lock files (SingletonLock, SingletonSocket, SingletonCookie)
+    if the owning process is no longer running. This prevents Chrome from hanging on startup
+    after a previous unexpected termination (e.g. SIGINT / power off / kill).
+    """
+    expanded = os.path.expanduser(profile_dir)
+    lock_file = os.path.join(expanded, "SingletonLock")
+    if not (os.path.exists(lock_file) or os.path.islink(lock_file)):
+        return False
+
+    is_stale = False
+    try:
+        if os.path.islink(lock_file):
+            target = os.readlink(lock_file)
+            parts = target.rsplit("-", 1)
+            if len(parts) == 2 and parts[1].isdigit():
+                pid = int(parts[1])
+                try:
+                    os.kill(pid, 0)
+                    # Check if the process is actually Chrome
+                    cmdline_path = f"/proc/{pid}/cmdline"
+                    if os.path.exists(cmdline_path):
+                        with open(cmdline_path, "rb") as f:
+                            cmd = f.read().decode("utf-8", errors="ignore").lower()
+                            if "chrome" not in cmd:
+                                is_stale = True
+                    else:
+                        is_stale = True
+                except ProcessLookupError:
+                    is_stale = True
+            else:
+                is_stale = True
+        else:
+            is_stale = True
+    except Exception as e:
+        logger.debug(f"Error checking SingletonLock: {e}")
+        is_stale = True
+
+    if is_stale:
+        # Also clean dead domain socket if linked
+        socket_file = os.path.join(expanded, "SingletonSocket")
+        if os.path.islink(socket_file):
+            try:
+                sock_target = os.readlink(socket_file)
+                if os.path.exists(sock_target) or os.path.islink(sock_target):
+                    os.unlink(sock_target)
+            except Exception:
+                pass
+        for fname in ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"]:
+            fpath = os.path.join(expanded, fname)
+            try:
+                if os.path.islink(fpath) or os.path.exists(fpath):
+                    os.unlink(fpath)
+            except OSError:
+                pass
+        return True
+    return False
+
+
+def cleanup_stale_selenium_locks() -> None:
+    """
+    Checks for stale or abandoned sm.lock files created by Selenium Manager
+    in ~/.cache/selenium/chromedriver/linux64/*/sm.lock.
+    If a lock is held by a dead process or a stopped process (e.g. paused with Ctrl+Z),
+    it unblocks or removes it.
+    """
+    try:
+        lock_pattern = os.path.expanduser("~/.cache/selenium/chromedriver/linux64/*/sm.lock")
+        for lock_path in glob.glob(lock_pattern):
+            res = subprocess.run(["pgrep", "-f", "selenium-manager"], capture_output=True, text=True, timeout=2)
+            running_pids = [int(p) for p in res.stdout.strip().split() if p.isdigit()]
+            if not running_pids:
+                try:
+                    os.unlink(lock_path)
+                    logger.info(f"Removed abandoned Selenium Manager lock: {lock_path}")
+                except OSError:
+                    pass
+            else:
+                for spid in running_pids:
+                    stat_file = f"/proc/{spid}/stat"
+                    if os.path.exists(stat_file):
+                        try:
+                            with open(stat_file, "r") as f:
+                                state = f.read().split()[2]
+                            if state == "T":
+                                logger.warning(
+                                    f"Detected stopped background process (PID {spid}) holding Selenium lock. "
+                                    f"Sending SIGCONT to unblock..."
+                                )
+                                os.kill(spid, 18)  # signal.SIGCONT
+                        except Exception:
+                            pass
+    except Exception:
+        pass
+
+
+def get_installed_chrome_major_version() -> tuple[str | None, str | None]:
+    """Detects the installed Google Chrome or Chromium major version."""
+    chrome_bins = [
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+        "/opt/google/chrome/google-chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+    ]
+    for cmd in chrome_bins:
+        bin_path = shutil.which(cmd) if not os.path.isabs(cmd) else cmd
+        if bin_path and os.path.isfile(bin_path) and os.access(bin_path, os.X_OK):
+            try:
+                res = subprocess.run([bin_path, "--version"], capture_output=True, text=True, timeout=2)
+                if res.returncode == 0:
+                    match = re.search(r"(\d+)\.\d+\.\d+", res.stdout)
+                    if match:
+                        return match.group(1), res.stdout.strip()
+            except Exception:
+                pass
+    return None, None
+
+
+def find_best_chromedriver() -> tuple[str | None, str | None]:
+    """
+    Finds a local, matching ChromeDriver binary from PATH, Selenium cache,
+    or WebDriverManager cache. This allows instant (<0.5s) launch without
+    relying on Selenium Manager network calls or sm.lock locks.
+    """
+    major_ver, full_ver = get_installed_chrome_major_version()
+
+    candidates = []
+    which_driver = shutil.which("chromedriver")
+    if which_driver:
+        candidates.append(which_driver)
+
+    cache_pattern = os.path.expanduser("~/.cache/selenium/chromedriver/linux64/*/chromedriver")
+    candidates.extend(glob.glob(cache_pattern))
+
+    wdm_pattern = os.path.expanduser("~/.wdm/drivers/chromedriver/linux64/*/chromedriver-linux64/chromedriver")
+    candidates.extend(glob.glob(wdm_pattern))
+
+    def sort_key(p: str):
+        has_major = bool(major_ver and major_ver in p)
+        mtime = os.path.getmtime(p) if os.path.exists(p) else 0
+        return (1 if has_major else 0, mtime)
+
+    candidates.sort(key=sort_key, reverse=True)
+
+    for c in candidates:
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            try:
+                res = subprocess.run([c, "--version"], capture_output=True, text=True, timeout=2)
+                if res.returncode == 0:
+                    return c, res.stdout.strip()
+            except Exception:
+                pass
+    return None, None
+
+
 def get_chrome_driver(profile_dir: str = "~/.naukri-bot-profile", headless: bool = False) -> webdriver.Chrome:
     """
     Initializes a Chrome browser instance with a dedicated user data directory
@@ -21,6 +184,13 @@ def get_chrome_driver(profile_dir: str = "~/.naukri-bot-profile", headless: bool
     """
     expanded_profile = os.path.expanduser(profile_dir)
     os.makedirs(expanded_profile, exist_ok=True)
+
+    # 1. Clean up stale profile locks from previous crashes/interrupts
+    if cleanup_stale_profile_locks(expanded_profile):
+        logger.info("Cleaned up stale Chrome profile lock from previous session.")
+
+    # 2. Clean up any stale or blocked Selenium Manager locks
+    cleanup_stale_selenium_locks()
 
     options = Options()
     options.add_argument(f"--user-data-dir={expanded_profile}")
@@ -47,19 +217,35 @@ def get_chrome_driver(profile_dir: str = "~/.naukri-bot-profile", headless: bool
     # Set page load strategy to 'eager' so navigation returns as soon as DOMContentLoaded fires
     # instead of hanging indefinitely on slow analytics, trackers, or ad scripts
     options.page_load_strategy = "eager"
+    # Auto-dismiss unexpected JavaScript prompts/alerts to prevent automation freezes
+    options.set_capability("unhandledPromptBehavior", "dismiss")
 
-    # Launch Chrome (Fast launch: prefer local cached driver over 300s Selenium Manager network timeout)
-    try:
-        os.environ.setdefault("SE_OFFLINE", "true")
-        driver = webdriver.Chrome(options=options)
-    except Exception:
-        os.environ.pop("SE_OFFLINE", None)
+    # Fast Launch Strategy:
+    # First attempt: Use local cached driver directly to bypass selenium-manager entirely (<0.5s launch)
+    driver = None
+    local_driver_path, driver_ver = find_best_chromedriver()
+    if local_driver_path:
         try:
-            driver = webdriver.Chrome(options=options)
-        except Exception as e:
-            logger.warning(f"Native Chrome launch failed ({e}), falling back to ChromeDriverManager...")
-            service = Service(ChromeDriverManager().install())
+            logger.info(f"Launching Chrome via local ChromeDriver: {local_driver_path} ({driver_ver})...")
+            service = Service(executable_path=local_driver_path)
             driver = webdriver.Chrome(service=service, options=options)
+        except Exception as e:
+            logger.warning(f"Direct launch with local driver failed ({e}), falling back...")
+            driver = None
+
+    if driver is None:
+        # Fallback 1: Native Selenium Chrome launch with SE_OFFLINE
+        try:
+            os.environ.setdefault("SE_OFFLINE", "true")
+            driver = webdriver.Chrome(options=options)
+        except Exception:
+            os.environ.pop("SE_OFFLINE", None)
+            try:
+                driver = webdriver.Chrome(options=options)
+            except Exception as e:
+                logger.warning(f"Native Chrome launch failed ({e}), falling back to ChromeDriverManager...")
+                service = Service(ChromeDriverManager().install())
+                driver = webdriver.Chrome(service=service, options=options)
 
     # Set explicit page load timeout to prevent indefinite hangs
     driver.set_page_load_timeout(45)
@@ -281,10 +467,27 @@ def human_type_into_element(driver, element, text: str, clear_first: bool = True
             if not is_test:
                 time.sleep(random.uniform(0.2, 0.4))
         except Exception:
-            try:
-                element.clear()
-            except Exception:
-                pass
+            pass
+        # Ensure React controlled inputs/textareas are truly empty before typing
+        try:
+            element.clear()
+        except Exception:
+            pass
+        try:
+            driver.execute_script("""
+                var el = arguments[0];
+                if (el && el.value) {
+                    var proto = el.tagName === 'TEXTAREA'
+                        ? window.HTMLTextAreaElement.prototype
+                        : window.HTMLInputElement.prototype;
+                    var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                    if (desc && desc.set) { desc.set.call(el, ''); } else { el.value = ''; }
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            """, element)
+        except Exception:
+            pass
 
     if is_test:
         try:
@@ -316,8 +519,12 @@ def human_type_into_element(driver, element, text: str, clear_first: bool = True
         driver.execute_script("""
             var el = arguments[0];
             var val = arguments[1];
-            if (el.value !== val) {
-                el.value = val;
+            if (el && el.value !== val) {
+                var proto = el.tagName === 'TEXTAREA'
+                    ? window.HTMLTextAreaElement.prototype
+                    : window.HTMLInputElement.prototype;
+                var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                if (desc && desc.set) { desc.set.call(el, val); } else { el.value = val; }
             }
             el.dispatchEvent(new Event('input', { bubbles: true }));
             el.dispatchEvent(new Event('change', { bubbles: true }));

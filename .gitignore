@@ -27,6 +27,9 @@ screening_questions.json
 application_insights.json
 profile_booster_state.json
 search_appearances_keywords.json
+career_analytics.duckdb
+*.duckdb
+*.duckdb.wal
 
 # Local Chrome User Data / Browser Session Profiles
 .naukri-bot-profile/
